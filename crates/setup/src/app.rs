@@ -799,7 +799,7 @@ impl App {
                     self.thaw_at = 1.0;
                     self.took = self.begun.map(|b| b.elapsed().as_secs()).unwrap_or(0);
                     if self.choices.shutdown {
-                        system::shut_down_soon();
+                        kryo::power::shut_down_soon();
                     }
                 }
             }

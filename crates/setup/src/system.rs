@@ -411,11 +411,6 @@ pub fn launch_game(dest: &Path, manifest: &Manifest) {
     let _ = command.spawn();
 }
 
-pub fn shut_down_soon() {
-    // Sixty seconds, and `shutdown /a` calls it off.
-    let _ = std::process::Command::new("shutdown").args(["/s", "/t", "60"]).spawn();
-}
-
 pub fn open_site(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
         let url = HSTRING::from(url);

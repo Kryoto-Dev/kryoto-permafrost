@@ -82,6 +82,7 @@ export type Status = {
   blocksTotal: number
   detail: string
   paused: boolean
+  then: Then
   seconds: number
   cancelled: boolean
   report: Report | null
@@ -89,7 +90,11 @@ export type Status = {
 }
 
 export type Found = { slug: string; name: string; version: string; cover: string; exe: string; args: string; nsfw: boolean; downloadSize: string }
-export type Machine = { memoryGb: number; threads: number; documents: string }
+/** `freezeGb`: the most a freeze may use, so the PC keeps some for itself. */
+export type Machine = { memoryGb: number; freezeGb: number; canHibernate: boolean; threads: number; documents: string }
+/** What the PC does once the repack is ready. */
+export type Then = 'nothing' | 'shutDown' | 'hibernate'
+export type Leaving = { then: Then; seconds: number }
 
 export type LogEntry = {
   title: string
@@ -120,6 +125,10 @@ export const api = {
   status: () => invoke<Status>('freeze_status'),
   pause: (paused: boolean) => invoke<void>('freeze_pause', { paused }),
   stop: () => invoke<void>('freeze_stop'),
+  then: (then: Then) => invoke<void>('freeze_then', { then }),
+  leaving: () => invoke<Leaving | null>('leaving'),
+  keepOn: () => invoke<void>('keep_on'),
+  interrupted: () => invoke<string | null>('interrupted'),
   machine: () => invoke<Machine>('machine'),
   loadState: () => invoke<Saved>('load_state'),
   saveState: (state: Saved) => invoke<void>('save_state', { state }),

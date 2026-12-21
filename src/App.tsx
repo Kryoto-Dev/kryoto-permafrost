@@ -8,6 +8,7 @@ import { Start } from '@/pages/Start'
 import { Prepare } from '@/pages/Prepare'
 import { Freezing } from '@/pages/Freezing'
 import { Result } from '@/pages/Result'
+import { LeavingNotice } from '@/pages/LeavingNotice'
 
 type View =
   | { page: 'start' }
@@ -17,7 +18,7 @@ type View =
 
 const IDLE: Status = {
   running: true, stage: 'scanning', done: 0, total: 0, packed: 0, original: 0, repeated: 0,
-  blocksDone: 0, blocksTotal: 0, detail: '', paused: false, seconds: 0, cancelled: false, report: null, error: null,
+  blocksDone: 0, blocksTotal: 0, detail: '', paused: false, then: 'nothing', seconds: 0, cancelled: false, report: null, error: null,
 }
 
 export function App() {
@@ -34,6 +35,11 @@ export function App() {
   useEffect(() => {
     void api.machine().then(setMachine)
     void api.loadState().then(setSaved)
+    void api.interrupted().then((note) => {
+      if (note) {
+        setError(`Permafrost was closed while it was freezing ${note}. Freeze the same folder again to pick up from the finished blocks. If it happens again, choose less memory.`)
+      }
+    })
   }, [])
 
   const save = useCallback((next: Saved) => {
@@ -143,7 +149,8 @@ export function App() {
       {view.page === 'prepare' && machine ? (
         <Prepare folder={view.folder} inspection={view.inspection} machine={machine} saved={saved} onBack={() => setView({ page: 'start' })} onFreeze={(job, kryotoSize) => void startFreeze(job, kryotoSize)} />
       ) : null}
-      {view.page === 'freezing' ? <Freezing status={status} title={view.job.title} test={view.job.test} /> : null}
+      {view.page === 'freezing' ? <Freezing status={status} title={view.job.title} test={view.job.test} canHibernate={machine?.canHibernate ?? false} /> : null}
+      {view.page === 'result' ? <LeavingNotice /> : null}
       {view.page === 'result' ? <Result report={view.report} title={view.title} kryotoSize={view.kryotoSize} onAgain={() => setView({ page: 'start' })} /> : null}
     </main>
   )

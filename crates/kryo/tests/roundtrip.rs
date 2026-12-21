@@ -135,6 +135,7 @@ fn options(source: &Path, out: &Path, level: Level) -> Options {
         game: Game { title: "Test".into(), exe: "game.exe".into(), ..Default::default() },
         level,
         memory: 2 << 30,
+        free_memory: None,
         threads: 2,
         split: None,
         embed: Embed::Never,
@@ -174,6 +175,7 @@ fn install(manifest: &Manifest, repack: &Path, dest: &Path, selected: Vec<bool>)
             selected,
             threads: 2,
             memory: 1 << 30,
+            free_memory: None,
             verify: true,
         },
         &Progress::new(),
@@ -280,6 +282,7 @@ fn a_stopped_install_carries_on() {
         selected: vec![true],
         threads: 1,
         memory: 1 << 30,
+        free_memory: None,
         verify: true,
     };
     assert!(thaw(&manifest, &job, &stopped).is_err());

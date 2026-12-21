@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { AsciiBar, AsciiSpark, Button, Caption, Label, Stat } from '@/ui'
+import { AsciiBar, AsciiSpark, Button, Caption, Dropdown, Label, Stat } from '@/ui'
 import { Check as CheckIcon } from '@/ui/pixel-icons'
-import { duration, ratio, size, type Status } from '@/lib/api'
+import { duration, ratio, size, type Status, type Then } from '@/lib/api'
 import { IceGrid } from '@/ui/IceGrid'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -13,7 +13,8 @@ const STAGES = [
   { id: 'testing', label: 'Checking every byte' },
 ]
 
-export function Freezing({ status, title, test }: { status: Status; title: string; test: boolean }) {
+export function Freezing({ status, title, test, canHibernate }: { status: Status; title: string; test: boolean; canHibernate: boolean }) {
+  const [then, setThen] = useState<Then>(status.then)
   const [asking, setAsking] = useState(false)
   const speeds = useRef<number[]>([])
   const last = useRef({ done: 0, at: Date.now(), stage: '' })
@@ -102,7 +103,26 @@ export function Freezing({ status, title, test }: { status: Status; title: strin
 
         <p className="min-h-4 truncate text-[11px] text-muted-foreground" title={status.detail}>{status.detail}</p>
 
-        <div className="mt-auto grid gap-2">
+        <div className="mt-auto grid gap-1">
+          <Caption>When it is done</Caption>
+          <Dropdown
+            value={then}
+            onChange={(next) => {
+              setThen(next)
+              void api.then(next)
+            }}
+            label="When it is done"
+            emphasis={then !== 'nothing'}
+            options={[
+              { value: 'nothing', label: 'Leave the PC on' },
+              { value: 'shutDown', label: 'Shut down the PC' },
+              ...(canHibernate ? [{ value: 'hibernate' as const, label: 'Hibernate the PC' }] : []),
+            ]}
+          />
+          {then !== 'nothing' ? <p className="text-[11px] text-muted-foreground">You get a minute to stop it. If the freeze fails, the PC stays on.</p> : null}
+        </div>
+
+        <div className="grid gap-2">
           {asking ? (
             <>
               <Label className="normal-case tracking-normal text-foreground">Stop here?</Label>

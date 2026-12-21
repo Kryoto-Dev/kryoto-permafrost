@@ -6,14 +6,17 @@ use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use kryo::format::{Assets, Game, Image, Redist};
 use kryo::freeze::{self, Embed, Estimate, Level, Options, Report};
+use kryo::power;
 use kryo::progress::{Cancelled, Progress};
 use kryo::scan::{self, ComponentRule, Inspection};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{Manager, State};
+use windows::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 /// The setup, embedded so the app is one file.
 const SETUP: &[u8] = include_bytes!("../stub/kryoto-setup.exe");
@@ -21,12 +24,25 @@ const SETUP: &[u8] = include_bytes!("../stub/kryoto-setup.exe");
 const COVER_W: u32 = 744;
 const COVER_H: u32 = 1200;
 
+/// What the PC does once the repack is ready.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+enum Then {
+    #[default]
+    Nothing,
+    ShutDown,
+    Hibernate,
+}
+
 #[derive(Default)]
 struct Running {
     progress: Option<Arc<Progress>>,
     started: Option<Instant>,
     outcome: Option<Result<Report, String>>,
     cancelled: bool,
+    then: Then,
+    /// The PC is about to do `then`, at this moment, unless somebody says no.
+    leaving: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -86,6 +102,7 @@ struct Status {
     blocks_total: u64,
     detail: String,
     paused: bool,
+    then: Then,
     seconds: f64,
     cancelled: bool,
     report: Option<Report>,
@@ -193,7 +210,8 @@ fn options_for(job: &Job) -> Result<Options> {
             args: job.args.clone(),
         },
         level: job.level,
-        memory: job.memory_gb << 30,
+        memory: (job.memory_gb << 30).min(freeze::most_memory(memory().ullTotalPhys)),
+        free_memory: Some(free_memory),
         threads: job.threads,
         split: job.split_mb.map(|m| m << 20),
         embed: job.embed,
@@ -248,9 +266,82 @@ async fn estimate(path: String, exclude: Vec<String>, level: Level) -> Result<Es
     .map_err(|e| format!("{e:#}"))
 }
 
+/// Says no to whatever the PC was about to do. False when it was about to do nothing.
+fn stay_on(job: &Mutex<Running>) -> bool {
+    let mut slot = job.lock().unwrap();
+    let leaving = slot.leaving.take().is_some();
+    if leaving && slot.then == Then::ShutDown {
+        power::call_off();
+    }
+    leaving
+}
+
+/// Starts the notice before the PC shuts down or hibernates.
+fn leave_after_notice(job: &Mutex<Running>) {
+    let mut slot = job.lock().unwrap();
+    let then = slot.then;
+    if then == Then::Nothing {
+        return;
+    }
+    let at = Instant::now() + Duration::from_secs(power::NOTICE_SECS);
+    slot.leaving = Some(at);
+    drop(slot);
+    if then == Then::ShutDown {
+        return power::shut_down_soon();
+    }
+    while Instant::now() < at {
+        std::thread::sleep(Duration::from_millis(200));
+        if job.lock().unwrap().leaving != Some(at) {
+            return;
+        }
+    }
+    job.lock().unwrap().leaving = None;
+    power::hibernate();
+}
+
+/// Kept on disk while a freeze runs and removed when it ends, so the next start can tell
+/// that the app was closed by something else: memory running out leaves nothing behind.
+fn note_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(state_path(app)?.with_file_name("freezing.txt"))
+}
+
+fn note_for(job: &Job, stage: &str) -> String {
+    format!(
+        "{} ({stage}, {:?}, {} GB of memory, {} threads)",
+        job.title, job.level, job.memory_gb, job.threads
+    )
+}
+
+/// The freeze that was running when the app last died, if one was. Told once.
 #[tauri::command]
-fn start_freeze(job: Job, app: State<App>) -> Result<(), String> {
+fn interrupted(app: tauri::AppHandle, state: State<App>) -> Option<String> {
+    {
+        // The window was reloaded: that freeze is still running.
+        let slot = state.job.lock().unwrap();
+        if slot.progress.is_some() && slot.outcome.is_none() && !slot.cancelled {
+            return None;
+        }
+    }
+    let path = note_path(&app).ok()?;
+    let note = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(path);
+    Some(note)
+}
+
+/// What a panic said, for somebody who only sees the window.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    let said = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no reason given");
+    format!("Permafrost ran into a fault: {said}. Freeze the same folder again to pick up from the finished blocks.")
+}
+
+#[tauri::command]
+fn start_freeze(job: Job, app: State<App>, handle: tauri::AppHandle) -> Result<(), String> {
     let shared = app.job.clone();
+    stay_on(&shared);
     let mut slot = shared.lock().unwrap();
     if slot.progress.is_some() && slot.outcome.is_none() && !slot.cancelled {
         return Err("A freeze is already running.".into());
@@ -262,10 +353,35 @@ fn start_freeze(job: Job, app: State<App>) -> Result<(), String> {
     std::thread::Builder::new()
         .name("freeze".into())
         .spawn(move || {
-            let result = options_for(&job).and_then(|options| freeze::freeze(&options, &progress));
+            let note = note_path(&handle).ok();
+            let watching = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            if let Some(path) = note.clone() {
+                let (job, progress, watching) = (job.clone(), progress.clone(), watching.clone());
+                std::thread::spawn(move || {
+                    let mut noted = "";
+                    while watching.load(Ordering::SeqCst) {
+                        let stage = progress.stage().id();
+                        if stage != noted {
+                            let _ = std::fs::write(&path, note_for(&job, stage));
+                            noted = stage;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    let _ = std::fs::remove_file(&path);
+                });
+            }
+            let run = || options_for(&job).and_then(|options| freeze::freeze(&options, &progress));
+            // A fault in here used to leave the window at the same percentage for good.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                .unwrap_or_else(|panic| Err(anyhow!(panic_text(&*panic))));
+            watching.store(false, Ordering::SeqCst);
             let mut slot = result_slot.lock().unwrap();
             match result {
-                Ok(report) => slot.outcome = Some(Ok(report)),
+                Ok(report) => {
+                    slot.outcome = Some(Ok(report));
+                    drop(slot);
+                    leave_after_notice(&result_slot);
+                }
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() => slot.cancelled = true,
                 Err(e) => slot.outcome = Some(Err(format!("{e:#}"))),
             }
@@ -291,6 +407,7 @@ fn freeze_status(app: State<App>) -> Status {
         blocks_total: read(|p| p.blocks_total.load(Ordering::Relaxed)),
         detail: progress.map(Progress::detail).unwrap_or_default(),
         paused: progress.is_some_and(Progress::is_paused),
+        then: slot.then,
         seconds: slot.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0),
         cancelled: slot.cancelled,
         report: slot.outcome.as_ref().and_then(|o| o.as_ref().ok().cloned()),
@@ -313,28 +430,75 @@ fn freeze_stop(app: State<App>) {
     }
 }
 
+/// Chosen while the freeze runs, for this one freeze only.
+#[tauri::command]
+fn freeze_then(then: Then, app: State<App>) {
+    let mut slot = app.job.lock().unwrap();
+    if slot.leaving.is_none() {
+        slot.then = then;
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Leaving {
+    then: Then,
+    seconds: u64,
+}
+
+/// What the PC is about to do and in how many seconds, or nothing.
+#[tauri::command]
+fn leaving(app: State<App>) -> Option<Leaving> {
+    let slot = app.job.lock().unwrap();
+    let left = slot.leaving?.saturating_duration_since(Instant::now());
+    Some(Leaving { then: slot.then, seconds: left.as_secs_f64().ceil() as u64 })
+}
+
+#[tauri::command]
+fn keep_on(app: State<App>) {
+    stay_on(&app.job);
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Machine {
     memory_gb: u64,
+    /// The most a freeze may be given.
+    freeze_gb: u64,
+    can_hibernate: bool,
     threads: usize,
     documents: String,
 }
 
-fn total_memory() -> u64 {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+fn memory() -> MEMORYSTATUSEX {
     let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: `status` is sized as the call requires.
-    match unsafe { GlobalMemoryStatusEx(&mut status) } {
-        Ok(()) => status.ullTotalPhys,
-        Err(_) => 8 << 30,
+    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
+        status.ullTotalPhys = 8 << 30;
+        status.ullAvailPhys = u64::MAX;
+        status.ullAvailPageFile = u64::MAX;
     }
+    status
+}
+
+/// What can still be handed out. The second number is the one an allocation fails on.
+fn free_memory() -> u64 {
+    let status = memory();
+    status.ullAvailPhys.min(status.ullAvailPageFile)
+}
+
+fn can_hibernate() -> bool {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: `caps` outlives the call, which only fills it in.
+    unsafe { GetPwrCapabilities(&mut caps) && caps.SystemS4 && caps.HiberFilePresent }
 }
 
 #[tauri::command]
 fn machine(app: tauri::AppHandle) -> Machine {
     Machine {
-        memory_gb: (total_memory() + (1 << 29)) >> 30,
+        memory_gb: (memory().ullTotalPhys + (1 << 29)) >> 30,
+        freeze_gb: freeze::most_memory(memory().ullTotalPhys) >> 30,
+        can_hibernate: can_hibernate(),
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         documents: app.path().document_dir().map(|p| p.join("Permafrost").display().to_string()).unwrap_or_default(),
     }
@@ -470,6 +634,10 @@ fn main() {
             freeze_status,
             freeze_pause,
             freeze_stop,
+            freeze_then,
+            leaving,
+            keep_on,
+            interrupted,
             machine,
             load_state,
             save_state,

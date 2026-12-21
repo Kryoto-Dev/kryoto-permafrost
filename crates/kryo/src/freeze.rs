@@ -39,6 +39,8 @@ pub const EMBED_LIMIT: u64 = 3900 * MIB;
 const SLICE: u64 = 128 * MIB;
 /// How much of a block is tried against each setting before settling on one.
 const SAMPLE: usize = 8 << 20;
+/// The dictionary those tries use. More than the sample finds nothing more.
+const TRIAL_DICT: u64 = SAMPLE as u64;
 
 const CHUNK_MIN: u32 = 8 << 10;
 const CHUNK_AVG: u32 = 32 << 10;
@@ -118,8 +120,10 @@ pub struct Options {
     pub name: String,
     pub game: Game,
     pub level: Level,
-    /// Memory the compressors may use at once.
+    /// Memory the freeze may use at once.
     pub memory: u64,
+    /// Asks the PC how much memory is left, where the caller knows how.
+    pub free_memory: Option<fn() -> u64>,
     pub threads: usize,
     /// Largest `.kryo` part. `None` keeps each set in one file.
     pub split: Option<u64>,
@@ -395,6 +399,7 @@ fn plan_blocks(files: &[Read1], deduped: &Deduped, tune: &Tune) -> Vec<BlockPlan
 fn dict_for(raw: u64, class: Class, tune: &Tune, memory: u64) -> u32 {
     let grown = if matches!(class, Class::Data) { raw.saturating_mul(3) } else { raw };
     let mut dict = grown.max(MIB).next_power_of_two().min(tune.dict as u64);
+    let memory = memory.saturating_sub(batch_memory(raw, class, tune));
     while dict > 16 * MIB && encoder_memory(dict) > memory {
         dict /= 2;
     }
@@ -403,6 +408,36 @@ fn dict_for(raw: u64, class: Class, tune: &Tune, memory: u64) -> u32 {
 
 fn encoder_memory(dict: u64) -> u64 {
     dict * 12 + 192 * MIB
+}
+
+/// Whether streams inside these files are opened up before they are compressed.
+fn opens_up(class: Class, tune: &Tune) -> bool {
+    tune.unwrap && matches!(class, Class::Data | Class::Jpeg)
+}
+
+/// What is read ahead of the compressor: one batch being compressed and the next one
+/// waiting. Opened up, a batch is held as it was read and as it came out, which is larger.
+fn batch_memory(raw: u64, class: Class, tune: &Tune) -> u64 {
+    raw.min(SLICE) * if opens_up(class, tune) { 5 } else { 2 }
+}
+
+/// Everything one block holds while it is compressed. The gate used to count only the
+/// encoder, so the highest settings took far more than the memory chosen (KB-0644, KB-0645).
+fn block_memory(raw: u64, class: Class, tune: &Tune, memory: u64) -> u64 {
+    let encoder = if tune.use_zstd { 512 * MIB } else { encoder_memory(dict_for(raw, class, tune, memory) as u64) };
+    // The candidates are tried side by side, before the real encoder exists.
+    let trials = match (tune.probe, class) {
+        (false, _) => 0,
+        (true, Class::Text) => 7 * encoder_memory(TRIAL_DICT) / 2 + ppmd_memory(raw) as u64,
+        (true, _) => 7 * encoder_memory(TRIAL_DICT) / 2,
+    };
+    batch_memory(raw, class, tune) + encoder.max(trials)
+}
+
+/// The most of a PC's memory a freeze may be given. Windows, the browser and this app need
+/// the rest, and a PC with none left stops the freeze or the whole PC.
+pub fn most_memory(total: u64) -> u64 {
+    total.saturating_sub((3 * GIB).max(total / 5)).max(2 * GIB)
 }
 
 /// Picks the block's codec, trying the candidates on a sample when the level asks for it.
@@ -438,7 +473,7 @@ fn choose_codec(plan: &BlockPlan, tune: &Tune, memory: u64, sample: &[u8]) -> Re
         });
     }
 
-    let small = dict.min(1 << 24);
+    let small = dict.min(TRIAL_DICT as u32);
     let try_lzma = |lc, lp, pb, filter| Codec::Lzma2 { dict: small, lc, lp, pb, filter };
     let mut candidates = vec![
         try_lzma(3, 0, 2, filter),
@@ -535,9 +570,21 @@ struct Run<'a> {
     progress: &'a Progress,
 }
 
+/// Where the batch that starts at `at` ends: no more than one slice's worth of data.
+fn batch_end(slices: &[Slice], at: usize) -> usize {
+    let mut end = at + 1;
+    let mut bytes = slices[at].len;
+    while end < slices.len() && bytes + slices[end].len <= SLICE && end - at < 512 {
+        bytes += slices[end].len;
+        end += 1;
+    }
+    end
+}
+
 fn compress_block(run: &Run, index: u32, plan: &BlockPlan) -> Result<BlockDone> {
-    let unwrapping = run.tune.unwrap && matches!(plan.class, Class::Data | Class::Jpeg);
-    let (sender, receiver) = sync_channel::<Result<(Vec<Prepared>, WrapStats)>>(1);
+    let unwrapping = opens_up(plan.class, run.tune);
+    // No room in the channel: a second finished batch would be held for nothing.
+    let (sender, receiver) = sync_channel::<Result<(Vec<Prepared>, WrapStats)>>(0);
 
     std::thread::scope(|scope| -> Result<BlockDone> {
         // Opening up streams is the slow part, so it runs ahead of the compressor on the pool.
@@ -546,12 +593,7 @@ fn compress_block(run: &Run, index: u32, plan: &BlockPlan) -> Result<BlockDone> 
             let sender = sender;
             let mut at = 0;
             while at < plan.slices.len() {
-                let mut end = at;
-                let mut bytes = 0;
-                while end < plan.slices.len() && (bytes < SLICE || end == at) && end - at < 512 {
-                    bytes += plan.slices[end].len;
-                    end += 1;
-                }
+                let end = batch_end(&plan.slices, at);
                 let batch = &plan.slices[at..end];
                 at = end;
                 let result = run.pool.install(|| {
@@ -858,17 +900,12 @@ pub fn freeze(options: &Options, progress: &Progress) -> Result<Report> {
     let mut todo: Vec<usize> = (0..plans.len()).filter(|&i| done[i].is_none()).collect();
     todo.sort_by_key(|&i| std::cmp::Reverse(plans[i].raw));
     let run = Run { files: &files, tune: &tune, work: &work, memory: options.memory, pool: &pool, progress };
-    let gate = MemoryGate::new(options.memory);
+    let gate = MemoryGate::watching(options.memory, options.free_memory);
     let results = Mutex::new(Vec::new());
     parallel(threads, todo.len(), |i| {
         let index = todo[i];
         let plan = &plans[index];
-        let needs = if tune.use_zstd {
-            512 * MIB
-        } else {
-            encoder_memory(dict_for(plan.raw, plan.class, &tune, options.memory) as u64)
-        };
-        let _held = gate.hold(needs);
+        let _held = gate.hold(block_memory(plan.raw, plan.class, &tune, options.memory));
         let block = compress_block(&run, index as u32, plan)?;
         progress.blocks_done.fetch_add(1, Ordering::Relaxed);
         results.lock().unwrap().push(block);
@@ -1198,7 +1235,7 @@ pub fn estimate(root: &Path, exclude: &[String], level: Level, progress: &Progre
             }
         }
         let plan = BlockPlan { component: 0, class, slices: Vec::new(), raw: bytes };
-        let codec = choose_codec(&plan, &tune, 2 * GIB, &sample[..sample.len().min(SAMPLE)])?;
+        let codec = choose_codec(&plan, &tune, 3 * GIB, &sample[..sample.len().min(SAMPLE)])?;
         let packed_sample = trial(codec, &sample)? as f64;
         let share = packed_sample / raw.max(1) as f64;
         let packed = (bytes as f64 * share.min(1.0)) as u64;
@@ -1212,4 +1249,43 @@ pub fn estimate(root: &Path, exclude: &[String], level: Level, progress: &Progre
     let mut classes: Vec<ClassStats> = classes.into_values().collect();
     classes.sort_by_key(|c| std::cmp::Reverse(c.original));
     Ok(Estimate { original: total, estimated, classes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_holds_no_more_than_one_slice_of_data() {
+        let slices = |sizes: &[u64]| -> Vec<Slice> {
+            sizes.iter().map(|&len| Slice { file: 0, offset: 0, len: len * MIB }).collect()
+        };
+        // Was 254 MiB: the batch only stopped growing once it was already full.
+        assert_eq!(batch_end(&slices(&[126, 128, 4]), 0), 1);
+        assert_eq!(batch_end(&slices(&[60, 60, 60]), 0), 2);
+        assert_eq!(batch_end(&slices(&[128]), 0), 1);
+    }
+
+    #[test]
+    fn the_gate_counts_all_of_what_a_block_holds() {
+        for level in [Level::Frost, Level::DeepFreeze, Level::AbsoluteZero] {
+            let tune = level.tune();
+            for gib in [2, 4, 8, 16, 64] {
+                let needs = block_memory(4 * GIB, Class::Data, &tune, gib * GIB);
+                assert!(needs <= gib * GIB, "{level:?} with {gib} GiB needs {needs}");
+                assert!(needs >= batch_memory(4 * GIB, Class::Data, &tune) + 192 * MIB);
+            }
+        }
+        // Six to eight tries of a sample at once, on every thread: the largest part of it.
+        let zero = Level::AbsoluteZero.tune();
+        assert!(block_memory(16 * MIB, Class::Text, &zero, 64 * GIB) > GIB);
+    }
+
+    #[test]
+    fn a_freeze_never_gets_all_of_the_pc() {
+        assert_eq!(most_memory(8 * GIB), 5 * GIB);
+        assert_eq!(most_memory(16 * GIB) >> 30, 12);
+        assert_eq!(most_memory(64 * GIB) >> 30, 51);
+        assert_eq!(most_memory(4 * GIB), 2 * GIB);
+    }
 }

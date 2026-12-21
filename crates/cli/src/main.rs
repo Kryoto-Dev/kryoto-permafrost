@@ -79,6 +79,7 @@ fn run_freeze(mut args: std::vec::IntoIter<String>) -> Result<()> {
         game: Game::default(),
         level: Level::DeepFreeze,
         memory: total_memory(),
+        free_memory: None,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         split: None,
         embed: Embed::Auto,
