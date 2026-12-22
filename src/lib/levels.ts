@@ -6,13 +6,11 @@ export const LEVELS: { value: Level; label: string; note: string }[] = [
   { value: 'absoluteZero', label: 'Absolute Zero', note: 'The smallest it can go. Slow, and takes all the memory you give it.' },
 ]
 
-/** The site's palettes, as the setup's accent. Ice is Permafrost's own. */
+/** The site's palettes, as the setup's accent. Mono first: Kryoto's look is monochrome, never icy blue. */
 export const ACCENTS: { name: string; rgb: [number, number, number] }[] = [
-  { name: 'Ice', rgb: [159, 211, 238] },
   { name: 'Mono', rgb: [237, 237, 237] },
   { name: 'Amber', rgb: [255, 196, 90] },
   { name: 'Emerald', rgb: [110, 231, 170] },
-  { name: 'Nord', rgb: [136, 192, 208] },
   { name: 'Sepia', rgb: [214, 186, 140] },
   { name: 'Blossom', rgb: [244, 168, 200] },
 ]

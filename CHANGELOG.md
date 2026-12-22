@@ -6,6 +6,10 @@
 
 - **Shut down or hibernate the PC when a freeze finishes.** Choose it while the freeze runs. You get a minute to stop it, and a freeze that fails leaves the PC on. Suggested by bigdaddy12inches.
 
+### Changed
+
+- **Setups are monochrome by default.** Mono is the first accent and the one a setup falls back to; the two blue accents are gone.
+
 ### Fixed
 
 - **A freeze stays within the memory you give it.** Data read ahead and the settings tried for each block were not counted, so large games, or the highest memory and threads, could take all of the PC's memory and close the app. The most you can choose now leaves some for the PC, and blocks wait while memory is short. Reported by Survivor Slugcat.K// and [paranoid.K//](https://kryo.to/user/paranoid.kryo.to).

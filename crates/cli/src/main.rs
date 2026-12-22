@@ -86,7 +86,7 @@ fn run_freeze(mut args: std::vec::IntoIter<String>) -> Result<()> {
         exclude: Vec::new(),
         components: Vec::new(),
         redists: Vec::new(),
-        assets: Assets { tune: true, accent: [125, 211, 252], ..Default::default() },
+        assets: Assets { tune: true, accent: [237, 237, 237], ..Default::default() },
         stub: None,
         test: true,
         source: source.clone(),

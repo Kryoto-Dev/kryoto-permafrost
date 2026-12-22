@@ -139,7 +139,7 @@ fn time_text(seconds: f32) -> String {
 impl App {
     pub fn new(manifest: Option<Manifest>, source: Option<Source>, assets: Assets, muted: bool) -> Self {
         let accent = match assets.accent {
-            [0, 0, 0] => 0x9fd3ee,
+            [0, 0, 0] => 0xededed,
             [r, g, b] => (r as u32) << 16 | (g as u32) << 8 | b as u32,
         };
         let frozen = Frozen::new(assets.cover.as_ref(), ART_W, HEIGHT);
