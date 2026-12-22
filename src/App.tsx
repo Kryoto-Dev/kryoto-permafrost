@@ -150,7 +150,7 @@ export function App() {
         <Prepare folder={view.folder} inspection={view.inspection} machine={machine} saved={saved} onBack={() => setView({ page: 'start' })} onFreeze={(job, kryotoSize) => void startFreeze(job, kryotoSize)} />
       ) : null}
       {view.page === 'freezing' ? <Freezing status={status} title={view.job.title} test={view.job.test} canHibernate={machine?.canHibernate ?? false} /> : null}
-      {view.page === 'result' ? <LeavingNotice /> : null}
+      {view.page !== 'freezing' ? <LeavingNotice /> : null}
       {view.page === 'result' ? <Result report={view.report} title={view.title} kryotoSize={view.kryotoSize} onAgain={() => setView({ page: 'start' })} /> : null}
     </main>
   )
