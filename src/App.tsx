@@ -37,7 +37,7 @@ export function App() {
     void api.loadState().then(setSaved)
     void api.interrupted().then((note) => {
       if (note) {
-        setError(`Permafrost was closed while it was freezing ${note}. Freeze the same folder again to pick up from the finished blocks. If it happens again, choose less memory.`)
+        setError(`Permafrost was closed while it was freezing ${note}. Freeze the same folder again to pick up from the finished blocks. If it closed by itself, choose less memory next time.`)
       }
     })
   }, [])
