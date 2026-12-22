@@ -4,11 +4,11 @@
 
 ### Added
 
-- **Shut down or hibernate the PC when a freeze finishes.** Choose it while the freeze runs. You get a minute to stop it, and a freeze that fails leaves the PC on.
+- **Shut down or hibernate the PC when a freeze finishes.** Choose it while the freeze runs. You get a minute to stop it, and a freeze that fails leaves the PC on. Suggested by bigdaddy12inches.
 
 ### Fixed
 
-- **A freeze stays within the memory you give it.** Data read ahead and the settings tried for each block were not counted, so large games, or the highest memory and threads, could take all of the PC's memory and close the app. The most you can choose now leaves some for the PC, and blocks wait while memory is short. Reported by Survivor Slugcat.K// and paranoid.K//.
+- **A freeze stays within the memory you give it.** Data read ahead and the settings tried for each block were not counted, so large games, or the highest memory and threads, could take all of the PC's memory and close the app. The most you can choose now leaves some for the PC, and blocks wait while memory is short. Reported by Survivor Slugcat.K// and [paranoid.K//](https://kryo.to/user/paranoid.kryo.to).
 - **Permafrost says so when a freeze was cut off.** If the app was closed in the middle of one, the next start names the game, the stage and the settings. A fault during a freeze shows as an error instead of a bar that stops moving.
 
 ## [0.1.0] - 2026-11-05

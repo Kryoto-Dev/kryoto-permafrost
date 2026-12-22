@@ -175,7 +175,6 @@ fn install(manifest: &Manifest, repack: &Path, dest: &Path, selected: Vec<bool>)
             selected,
             threads: 2,
             memory: 1 << 30,
-            free_memory: None,
             verify: true,
         },
         &Progress::new(),
@@ -282,7 +281,6 @@ fn a_stopped_install_carries_on() {
         selected: vec![true],
         threads: 1,
         memory: 1 << 30,
-        free_memory: None,
         verify: true,
     };
     assert!(thaw(&manifest, &job, &stopped).is_err());
