@@ -305,10 +305,25 @@ fn note_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(state_path(app)?.with_file_name("freezing.txt"))
 }
 
+/// Read back to the player on the next start, so it says what they chose in their words.
 fn note_for(job: &Job, stage: &str) -> String {
+    let stage = match stage {
+        "idle" | "scanning" => "starting",
+        "reading" => "reading",
+        "compressing" => "compressing",
+        "writing" | "finishing" => "writing the setup",
+        "testing" | "checking" | "verifying" => "checking",
+        _ => "",
+    };
+    let level = match job.level {
+        Level::Frost => "Frost",
+        Level::DeepFreeze => "Deep Freeze",
+        Level::AbsoluteZero => "Absolute Zero",
+    };
+    let at = if stage.is_empty() { String::new() } else { format!("{stage}, ") };
     format!(
-        "{} ({stage}, {:?}, {} GB of memory, {} threads)",
-        job.title, job.level, job.memory_gb, job.threads
+        "{} ({at}{level}, {} GB of memory, {} threads)",
+        job.title, job.memory_gb, job.threads
     )
 }
 
