@@ -30,7 +30,7 @@ export function Start({ log, hovering, busy, error, onPick }: {
           hovering ? 'border-foreground bg-secondary' : 'border-border',
         )}
       >
-        <img src={wordmark} alt="Permafrost" className="h-14 max-w-full" />
+        <img src={wordmark} alt="Permafrost" className="h-12 max-w-full" />
         <p className="max-w-md text-sm text-muted-foreground">
           Drop a game folder here. It comes out as one small setup that thaws the game back, bit for bit.
         </p>

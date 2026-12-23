@@ -1,5 +1,11 @@
 # Changelog
 
+## WIP
+
+### Changed
+
+- **A new logo.** Permafrost and the setups it makes wear the new kryo.to logo, in plain black and white. The blue ice is gone from the icons, the banner, the default cover and the setup, and Mono is the default accent.
+
 ## [0.1.0] - 2026-11-05
 
 ### Added

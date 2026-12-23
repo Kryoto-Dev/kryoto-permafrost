@@ -1,9 +1,9 @@
-//! The art panel: a game frozen in ASCII. Before the install the cover is locked in cells
-//! of ice; as the game unpacks, the ice gives way from the bottom up. The cells are the
+//! The art panel: a game frozen in ASCII. Before the install the cover is locked in
+//! cells; as the game unpacks, they give way from the bottom up. The cells are the
 //! same block-and-double-line lettering as the rest of Kryoto, drawn as exact rectangles.
 
 use crate::canvas::*;
-use crate::mark::{MARK, MARK_H, MARK_W};
+use crate::mark::{MARK, MARK_SIZE};
 use kryo::format::Image;
 
 /// One character cell, in layout units. The lettering's 3:5.
@@ -15,34 +15,17 @@ fn rand(a: f32, b: f32) -> f32 {
     n - n.floor()
 }
 
-/// Draws the K// at `width` wide, each pixel shaded by how much of it the artwork covers.
-/// `fill` picks the colour per pixel row, so the mark can sit half in the ice.
-pub fn mark(c: &mut Canvas, x: f32, y: f32, width: f32, alpha: f32, fill: impl Fn(f32) -> Color) {
-    let scale = c.scale;
-    let k = width / MARK_W * scale;
-    let (left, top) = (x * scale, y * scale);
-    let (w, h) = ((width * scale).ceil() as usize + 2, (width * MARK_H / MARK_W * scale).ceil() as usize + 2);
-    let mut coverage = vec![0f32; w * h];
-    let (fx, fy) = (left - left.floor(), top - top.floor());
-    for &(rx, ry, rw, rh) in MARK {
-        let (x0, y0) = (fx + rx as f32 * k, fy + ry as f32 * k);
-        let (x1, y1) = (x0 + rw as f32 * k, y0 + rh as f32 * k);
-        for row in (y0.floor() as usize)..(y1.ceil() as usize).min(h) {
-            let dy = (y1.min(row as f32 + 1.0) - y0.max(row as f32)).max(0.0);
-            for col in (x0.floor() as usize)..(x1.ceil() as usize).min(w) {
-                let dx = (x1.min(col as f32 + 1.0) - x0.max(col as f32)).max(0.0);
-                let cell = &mut coverage[row * w + col];
-                *cell = (*cell + dx * dy).min(1.0);
-            }
-        }
-    }
-    for row in 0..h {
-        let color = fill((top.floor() + row as f32) / scale);
-        for col in 0..w {
-            let a = coverage[row * w + col];
-            if a > 0.0 {
-                c.fill_px(left.floor() as i32 + col as i32, top.floor() as i32 + row as i32, 1, 1, color, a * alpha);
-            }
+/// Draws kryo.to's icon about `width` wide around the middle of (`x`, `y`): always a whole
+/// number of pixels to its unit, so it stays sharp at any screen scale. `fill` picks the
+/// colour per row, so it can sit half in the frozen cells.
+pub fn mark(c: &mut Canvas, x: f32, y: f32, width: f32, fill: impl Fn(f32) -> Color) {
+    let unit = ((width * c.scale / MARK_SIZE as f32).round() as i32).max(1);
+    let half = MARK_SIZE * unit / 2;
+    let (left, top) = ((x * c.scale).round() as i32 - half, (y * c.scale).round() as i32 - half);
+    for &(mx, my, mw) in MARK {
+        for row in 0..unit {
+            let py = top + my * unit + row;
+            c.fill_px(left + mx * unit, py, mw * unit, 1, fill(py as f32 / c.scale), 1.0);
         }
     }
 }
@@ -106,9 +89,9 @@ fn sample(image: &Image, u: f32, v: f32, aspect: f32) -> (Color, f32) {
     (r << 16 | g << 8 | b, luma)
 }
 
-/// With no cover to freeze there is only ice, and the K// is drawn over it.
+/// With no cover to freeze there are only dim cells, and the logo is drawn over them.
 fn empty_cell(u: f32, v: f32) -> (Color, f32) {
-    (0x20262c, 0.05 + 0.1 * rand(u * 41.0, v * 57.0))
+    (0x262626, 0.05 + 0.1 * rand(u * 41.0, v * 57.0))
 }
 
 fn shade_for(luma: f32) -> Shade {
@@ -121,10 +104,10 @@ fn shade_for(luma: f32) -> Shade {
     }
 }
 
-/// `thaw` runs from 0, all ice, to 1, all cover.
+/// `thaw` runs from 0, all cells, to 1, all cover.
 pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: f32, w: f32, h: f32, thaw: f32, time: f32, accent: Color) {
     c.clip(x, y, w, h);
-    c.rect(x, y, w, h, 0x0c0e10, 1.0);
+    c.rect(x, y, w, h, 0x0b0b0b, 1.0);
     if let Some(image) = image {
         if thaw > 0.0 {
             c.cover(image, x, y, w, h);
@@ -144,10 +127,10 @@ pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: 
                 continue;
             }
             let (px, py) = (x + cf * CELL_W, y + rf * CELL_H);
-            // Ice is the cover pulled towards the accent, as if seen through it.
+            // A cell is the cover pulled towards the accent.
             let tint = mix(color, accent, 0.35);
-            let base = mix(0x0c0e10, tint, 0.55 + luma * 0.45);
-            c.rect(px, py, CELL_W, CELL_H, 0x0c0e10, 1.0);
+            let base = mix(0x0b0b0b, tint, 0.55 + luma * 0.45);
+            c.rect(px, py, CELL_W, CELL_H, 0x0b0b0b, 1.0);
 
             // The shimmer that runs across the site's lettering.
             let diagonal = (cf / frozen.cols as f32 + rf / frozen.rows as f32) / 2.0;
@@ -164,11 +147,9 @@ pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: 
         }
     }
     if image.is_none() {
-        // The real mark: tinted while frozen, plain ink once the ice has left it.
-        let width = w * 0.74;
-        let my = y + (h - width * MARK_H / MARK_W) / 2.0;
+        // The logo: tinted while frozen, plain ink once the cells have left it.
         let melt_y = y + line * CELL_H;
-        mark(c, x + (w - width) / 2.0, my, width, 1.0, |row| if row > melt_y { INK } else { mix(INK, accent, 0.65) });
+        mark(c, x + w / 2.0, y + h / 2.0, w * 0.5, |row| if row > melt_y { INK } else { mix(INK, accent, 0.65) });
     }
     c.unclip();
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Maximize2, Minus, X } from '@/ui/pixel-icons'
-import { KryoMark } from '@/ui/ascii/KryoMark'
+import { CornerMark } from '@/ui/ascii/KryoMark'
 import { api, type Inspection, type Job, type LogEntry, type Machine, type Report, type Saved, type Status } from '@/lib/api'
 import { Start } from '@/pages/Start'
 import { Prepare } from '@/pages/Prepare'
@@ -21,6 +21,8 @@ const IDLE: Status = {
 }
 
 export function App() {
+  /** The logo's light hops each time the pointer comes over the bar. */
+  const [hovers, setHovers] = useState(0)
   const [view, setView] = useState<View>({ page: 'start' })
   const [machine, setMachine] = useState<Machine | null>(null)
   const [saved, setSaved] = useState<Saved>({})
@@ -124,8 +126,8 @@ export function App() {
 
   return (
     <main className="flex h-full flex-col bg-background text-foreground">
-      <header className="drag flex h-11 shrink-0 items-center gap-3 border-b border-border px-4" onDoubleClick={() => void win.toggleMaximize()}>
-        <KryoMark className="h-4" />
+      <header onPointerEnter={() => setHovers((n) => n + 1)} className="drag flex h-11 shrink-0 items-center gap-3 border-b border-border px-4" onDoubleClick={() => void win.toggleMaximize()}>
+        <CornerMark hovers={hovers} className="h-7" />
         <span className="text-[10px] uppercase tracking-[0.25em] text-muted-foreground">Permafrost</span>
         <span className="flex-1" />
         <div className="no-drag flex items-center gap-1">

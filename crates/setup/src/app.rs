@@ -139,7 +139,7 @@ fn time_text(seconds: f32) -> String {
 impl App {
     pub fn new(manifest: Option<Manifest>, source: Option<Source>, assets: Assets, muted: bool) -> Self {
         let accent = match assets.accent {
-            [0, 0, 0] => 0x9fd3ee,
+            [0, 0, 0] => INK,
             [r, g, b] => (r as u32) << 16 | (g as u32) << 8 | b as u32,
         };
         let frozen = Frozen::new(assets.cover.as_ref(), ART_W, HEIGHT);
@@ -847,8 +847,8 @@ impl App {
         art::panel(c, &self.frozen, self.assets.cover.as_ref(), 0.0, 0.0, ART_W, HEIGHT, self.show_thaw, time, accent);
         c.rect(ART_W, 0.0, 1.0, HEIGHT, LINE, 1.0);
 
-        art::mark(c, ART_W + PAD, 15.0, 37.0, 1.0, |_| INK);
-        c.text(ART_W + PAD + 48.0, 15.0, "SETUP", 11.0, Face::Regular, MUTED);
+        art::mark(c, ART_W + PAD + 14.0, 22.0, 28.0, |_| INK);
+        c.text(ART_W + PAD + 40.0, 15.0, "SETUP", 11.0, Face::Regular, MUTED);
 
         let modal = self.confirm_close;
         // A dialog takes the mouse; the page below still draws.
