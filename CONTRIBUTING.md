@@ -10,8 +10,8 @@ Anything that can change a byte on the way through needs a test in
 tool can do, and the check at the end of a freeze is there to make sure it never ships.
 
 `src/ui/` holds copies of Kryoto Desktop's controls, icons and lettering. Change them in Desktop
-first. `crates/setup/src/mark.rs` and `src/ui/ascii/mark.ts` are traced from kryo.to's K//: never
-redraw it.
+first. The logo is `src/ui/logo`, and `pnpm brand` writes `crates/setup/src/mark.rs` and
+the art from it: never redraw it.
 
 `crates/setup` must keep starting on a clean Windows install: no runtime, no WebView, nothing
 from outside the `.exe`.

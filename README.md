@@ -9,7 +9,7 @@ thaws it back bit for bit. Windows.
 
 How to use it: [docs/usage.md](docs/usage.md). What's in a `.kryo`: [docs/format.md](docs/format.md).
 
-![The setup: a game's cover art coming out of the ice as it installs](docs/screenshots/setup.webp)
+![The setup: a game's cover art coming back as it installs](docs/screenshots/setup.webp)
 
 ## What it does
 
@@ -38,7 +38,7 @@ afterwards where the size went, step by step and by kind of file.
 in. The results page compares the repack with the Kryoto download.
 
 **Makes a setup worth running.** No Inno, no installer framework: a 2 MB program of its own that
-needs nothing installed. Your cover art sits frozen in ASCII ice and melts as
+needs nothing installed. Your cover art sits frozen in ASCII and comes back as
 the game unpacks. It carries the game's icon, and a tune of its own, or yours.
 
 **Additional features.** Optional languages and bonus content as separate downloads. Split
