@@ -318,16 +318,16 @@ export function Prepare({ folder, inspection, machine, saved, onBack, onFreeze }
                   </div>
                   <div className="grid gap-1.5">
                     <Caption>Icon</Caption>
-                    <Segmented value={job.icon === 'game' || job.icon === 'kryoto' ? job.icon : 'own'} onChange={(v) => (v === 'own' ? void pickIcon() : set('icon', v))} label="Setup icon" options={[{ value: 'game', label: "The game's" }, { value: 'kryoto', label: 'K//' }, { value: 'own', label: 'My .ico' }]} />
+                    <Segmented value={job.icon === 'game' || job.icon === 'kryoto' ? job.icon : 'own'} onChange={(v) => (v === 'own' ? void pickIcon() : set('icon', v))} label="Setup icon" options={[{ value: 'game', label: "The game's" }, { value: 'kryoto', label: 'Kryo.to' }, { value: 'own', label: 'My .ico' }]} />
                   </div>
                 </div>
               </div>
               {job.cover ? (
                 <button type="button" className="flex w-fit items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={() => { set('cover', null); setPreview(null) }}>
                   <X className="size-3" aria-hidden="true" />
-                  Use the K// instead
+                  Use the logo instead
                 </button>
-              ) : <p className="text-[11px] text-muted-foreground">No cover? The setup freezes the K// instead.</p>}
+              ) : <p className="text-[11px] text-muted-foreground">No cover? The setup freezes the logo instead.</p>}
             </Group>
 
             <Group title="Output">
