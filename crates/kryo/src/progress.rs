@@ -36,10 +36,22 @@ pub enum Stage {
 impl Stage {
     fn from_u8(v: u8) -> Self {
         use Stage::*;
-        [Idle, Scanning, Reading, Compressing, Writing, Testing, Checking, Unpacking, Linking, Verifying, Finishing]
-            .get(v as usize)
-            .copied()
-            .unwrap_or(Idle)
+        [
+            Idle,
+            Scanning,
+            Reading,
+            Compressing,
+            Writing,
+            Testing,
+            Checking,
+            Unpacking,
+            Linking,
+            Verifying,
+            Finishing,
+        ]
+        .get(v as usize)
+        .copied()
+        .unwrap_or(Idle)
     }
 
     pub fn id(self) -> &'static str {

@@ -3,6 +3,8 @@
 //! `freeze` turns a game folder into a repack. `thaw` installs one. With the default
 //! `freeze` feature off, this crate is only what a setup needs to install.
 
+#[cfg(feature = "freeze")]
+pub mod benchmark;
 pub mod codec;
 pub mod format;
 pub mod memory;
@@ -10,6 +12,7 @@ pub mod power;
 pub mod progress;
 pub mod thaw;
 pub mod unwrap;
+pub mod work_priority;
 
 #[cfg(feature = "freeze")]
 pub mod classify;
@@ -18,6 +21,7 @@ pub mod freeze;
 #[cfg(feature = "freeze")]
 pub mod scan;
 
+use crate::progress::Progress;
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -73,13 +77,61 @@ pub struct Held<'a> {
 
 impl MemoryGate {
     pub fn new(limit: u64) -> Self {
-        MemoryGate { limit, free: None, inside: Mutex::new(Inside { used: 0, room: u64::MAX }), freed: Condvar::new() }
+        MemoryGate {
+            limit,
+            free: None,
+            inside: Mutex::new(Inside {
+                used: 0,
+                room: u64::MAX,
+            }),
+            freed: Condvar::new(),
+        }
     }
 
     /// Also looks at what the PC has left: the budget is what somebody chose, and other
     /// programs do not know about it.
     pub fn watching(limit: u64, free: Option<fn() -> u64>) -> Self {
-        MemoryGate { free, ..Self::new(limit) }
+        MemoryGate {
+            free,
+            ..Self::new(limit)
+        }
+    }
+
+    /// Waits for room while remaining responsive to pause and cancellation.
+    ///
+    /// The condition-variable wait is deliberately bounded. A worker waiting for memory
+    /// must not prevent a cancelled operation from joining its worker threads.
+    pub fn hold_with_checkpoint(&self, amount: u64, progress: &Progress) -> Result<Held<'_>> {
+        let amount = amount.min(self.limit);
+        loop {
+            // Do this outside the gate mutex: a pause must not prevent another worker from
+            // dropping its memory reservation.
+            progress.checkpoint()?;
+            let mut inside = self.inside.lock().unwrap();
+            let free = self.free.map_or(u64::MAX, |free| free());
+            inside.room = if inside.used == 0 {
+                free
+            } else {
+                inside.room.max(free)
+            };
+
+            if inside.used == 0 {
+                inside.used += amount;
+                return Ok(Held { gate: self, amount });
+            }
+
+            let together = inside.used + amount;
+            if together <= self.limit && together <= inside.room && amount <= free {
+                inside.used += amount;
+                return Ok(Held { gate: self, amount });
+            }
+
+            let (inside, _) = self
+                .freed
+                .wait_timeout(inside, Duration::from_millis(100))
+                .unwrap();
+            drop(inside);
+        }
     }
 
     /// Waits for room. Something too big for the budget still runs, alone.
@@ -90,7 +142,11 @@ impl MemoryGate {
             let free = self.free.map_or(u64::MAX, |free| free());
             // Work that has only just started has taken almost nothing yet, so what the PC
             // has left now still counts its share. What it had before any started does not.
-            inside.room = if inside.used == 0 { free } else { inside.room.max(free) };
+            inside.room = if inside.used == 0 {
+                free
+            } else {
+                inside.room.max(free)
+            };
             // With nothing else running there is nothing to wait for.
             if inside.used == 0 {
                 break;
@@ -99,7 +155,11 @@ impl MemoryGate {
             if together > self.limit {
                 inside = self.freed.wait(inside).unwrap();
             } else if together > inside.room || amount > free {
-                inside = self.freed.wait_timeout(inside, Duration::from_secs(2)).unwrap().0;
+                inside = self
+                    .freed
+                    .wait_timeout(inside, Duration::from_secs(2))
+                    .unwrap()
+                    .0;
             } else {
                 break;
             }
@@ -138,6 +198,27 @@ mod tests {
             drop(first);
         });
         assert!(started.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn memory_wait_can_be_cancelled() {
+        let gate = MemoryGate::new(10);
+        let progress = Progress::new();
+        let held = gate.hold(10);
+
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| gate.hold_with_checkpoint(10, &progress));
+            std::thread::sleep(Duration::from_millis(50));
+            progress.cancel();
+            match waiting.join().unwrap() {
+                Err(error) => {
+                    assert!(error.downcast_ref::<crate::progress::Cancelled>().is_some());
+                }
+                Ok(_) => panic!("a cancelled memory wait unexpectedly acquired a reservation"),
+            }
+        });
+
+        drop(held);
     }
 
     /// KB-0645: the blocks that start together each saw all of the PC's free memory, since

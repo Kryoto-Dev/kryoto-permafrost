@@ -4,6 +4,7 @@ mod icon;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
+use kryo::benchmark;
 use kryo::format::{Assets, Game, Image, Redist};
 use kryo::freeze::{self, Embed, Estimate, Level, Options, Report};
 use kryo::memory;
@@ -50,7 +51,7 @@ struct App {
     job: Arc<Mutex<Running>>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct RedistJob {
     name: String,
@@ -58,7 +59,7 @@ struct RedistJob {
     args: String,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Job {
     source: String,
@@ -88,6 +89,13 @@ struct Job {
     test: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PendingFreeze {
+    job: Job,
+    kryoto_size: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
@@ -115,7 +123,9 @@ fn err(e: impl std::fmt::Display) -> String {
 
 fn decode_image(cover: &str) -> Result<image::DynamicImage> {
     let bytes = match cover.split_once(";base64,") {
-        Some((_, data)) if cover.starts_with("data:") => base64::engine::general_purpose::STANDARD.decode(data)?,
+        Some((_, data)) if cover.starts_with("data:") => {
+            base64::engine::general_purpose::STANDARD.decode(data)?
+        }
         _ => std::fs::read(cover).context("reading the cover")?,
     };
     image::load_from_memory(&bytes).context("That image could not be read.")
@@ -123,9 +133,17 @@ fn decode_image(cover: &str) -> Result<image::DynamicImage> {
 
 /// Scales the cover to fill the setup's art panel at twice its size.
 fn cover_for_setup(cover: &str) -> Result<Image> {
-    let scaled = decode_image(cover)?.resize_to_fill(COVER_W, COVER_H, image::imageops::FilterType::Lanczos3);
+    let scaled = decode_image(cover)?.resize_to_fill(
+        COVER_W,
+        COVER_H,
+        image::imageops::FilterType::Lanczos3,
+    );
     let rgba = scaled.to_rgba8();
-    Ok(Image { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
+    Ok(Image {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
 }
 
 /// 16-bit PCM at 44.1 kHz, the one format the setup plays without a decoder.
@@ -171,7 +189,9 @@ fn stub_for(job: &Job) -> Result<Vec<u8>> {
         "game" => Some(Path::new(&job.source).join(&job.exe)),
         path => Some(PathBuf::from(path)),
     };
-    let Some(source) = source else { return Ok(SETUP.to_vec()) };
+    let Some(source) = source else {
+        return Ok(SETUP.to_vec());
+    };
     std::fs::create_dir_all(&job.out_dir)?;
     let temp = Path::new(&job.out_dir).join(".permafrost-setup.tmp.exe");
     std::fs::write(&temp, SETUP)?;
@@ -188,7 +208,12 @@ fn stub_for(job: &Job) -> Result<Vec<u8>> {
 
 fn options_for(job: &Job) -> Result<Options> {
     let assets = Assets {
-        cover: job.cover.as_deref().filter(|c| !c.is_empty()).map(cover_for_setup).transpose()?,
+        cover: job
+            .cover
+            .as_deref()
+            .filter(|c| !c.is_empty())
+            .map(cover_for_setup)
+            .transpose()?,
         music: match job.music.as_str() {
             "tune" | "none" => None,
             path => Some(read_wav(Path::new(path))?),
@@ -220,12 +245,49 @@ fn options_for(job: &Job) -> Result<Options> {
         redists: job
             .redists
             .iter()
-            .map(|r| Redist { name: r.name.clone(), path: r.path.clone(), args: r.args.clone() })
+            .map(|r| Redist {
+                name: r.name.clone(),
+                path: r.path.clone(),
+                args: r.args.clone(),
+            })
             .collect(),
         assets,
         stub: Some(stub_for(job)?),
         test: job.test,
     })
+}
+
+fn calibrate(force: bool) -> Result<benchmark::Profile> {
+    let path = benchmark::profile_path()?;
+    if !force {
+        if let Ok(Some(profile)) = benchmark::load_profile(&path) {
+            return Ok(profile);
+        }
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let profile = benchmark::run(freeze::most_memory(total_memory()), threads)?;
+    benchmark::save_profile(&path, &profile)?;
+    Ok(profile)
+}
+
+/// First launch uses a generated corpus once; later launches load the saved profile.
+#[tauri::command]
+async fn ensure_calibration() -> Result<benchmark::Profile, String> {
+    tauri::async_runtime::spawn_blocking(|| calibrate(false))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Runs the same calibration again when the user presses Benchmark.
+#[tauri::command]
+async fn run_benchmark() -> Result<benchmark::Profile, String> {
+    tauri::async_runtime::spawn_blocking(|| calibrate(true))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -299,10 +361,47 @@ fn leave_after_notice(job: &Mutex<Running>) {
     power::hibernate();
 }
 
-/// Kept on disk while a freeze runs and removed when it ends, so the next start can tell
-/// that the app was closed by something else: memory running out leaves nothing behind.
+/// A short-lived stage note for an unexpected exit. The full resumable job is stored
+/// separately in pending-freeze.json and survives normal stops and app restarts.
 fn note_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(state_path(app)?.with_file_name("freezing.txt"))
+}
+
+fn pending_freeze_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(state_path(app)?.with_file_name("pending-freeze.json"))
+}
+
+fn save_pending_freeze(app: &tauri::AppHandle, pending: &PendingFreeze) -> Result<(), String> {
+    let path = pending_freeze_path(app)?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let bytes = serde_json::to_vec_pretty(pending).map_err(err)?;
+    std::fs::write(&temp, bytes).map_err(err)?;
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(err)?;
+    }
+    std::fs::rename(&temp, &path).map_err(err)
+}
+
+fn remove_pending_freeze(app: &tauri::AppHandle) {
+    if let Ok(path) = pending_freeze_path(app) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[tauri::command]
+fn pending_freeze(app: tauri::AppHandle) -> Result<Option<PendingFreeze>, String> {
+    let path = pending_freeze_path(&app)?;
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(err),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(err(e)),
+    }
+}
+
+#[tauri::command]
+fn discard_pending_freeze(app: tauri::AppHandle) -> Result<(), String> {
+    remove_pending_freeze(&app);
+    Ok(())
 }
 
 /// Read back to the player on the next start, so it says what they chose in their words.
@@ -320,7 +419,11 @@ fn note_for(job: &Job, stage: &str) -> String {
         Level::DeepFreeze => "Deep Freeze",
         Level::AbsoluteZero => "Absolute Zero",
     };
-    let at = if stage.is_empty() { String::new() } else { format!("{stage}, ") };
+    let at = if stage.is_empty() {
+        String::new()
+    } else {
+        format!("{stage}, ")
+    };
     format!(
         "{} ({at}{level}, {} GB of memory, {} threads)",
         job.title, job.memory_gb, job.threads
@@ -354,15 +457,31 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 #[tauri::command]
-fn start_freeze(job: Job, app: State<App>, handle: tauri::AppHandle) -> Result<(), String> {
+fn start_freeze(
+    job: Job,
+    kryoto_size: Option<String>,
+    app: State<App>,
+    handle: tauri::AppHandle,
+) -> Result<(), String> {
     let shared = app.job.clone();
     stay_on(&shared);
     let mut slot = shared.lock().unwrap();
     if slot.progress.is_some() && slot.outcome.is_none() && !slot.cancelled {
         return Err("A freeze is already running.".into());
     }
+    save_pending_freeze(
+        &handle,
+        &PendingFreeze {
+            job: job.clone(),
+            kryoto_size,
+        },
+    )?;
     let progress = Arc::new(Progress::new());
-    *slot = Running { progress: Some(progress.clone()), started: Some(Instant::now()), ..Default::default() };
+    *slot = Running {
+        progress: Some(progress.clone()),
+        started: Some(Instant::now()),
+        ..Default::default()
+    };
     drop(slot);
     let result_slot = app.job.clone();
     std::thread::Builder::new()
@@ -393,6 +512,7 @@ fn start_freeze(job: Job, app: State<App>, handle: tauri::AppHandle) -> Result<(
             let mut slot = result_slot.lock().unwrap();
             match result {
                 Ok(report) => {
+                    remove_pending_freeze(&handle);
                     slot.outcome = Some(Ok(report));
                     drop(slot);
                     leave_after_notice(&result_slot);
@@ -423,10 +543,16 @@ fn freeze_status(app: State<App>) -> Status {
         detail: progress.map(Progress::detail).unwrap_or_default(),
         paused: progress.is_some_and(Progress::is_paused),
         then: slot.then,
-        seconds: slot.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0),
+        seconds: slot
+            .started
+            .map(|s| s.elapsed().as_secs_f64())
+            .unwrap_or(0.0),
         cancelled: slot.cancelled,
         report: slot.outcome.as_ref().and_then(|o| o.as_ref().ok().cloned()),
-        error: slot.outcome.as_ref().and_then(|o| o.as_ref().err().cloned()),
+        error: slot
+            .outcome
+            .as_ref()
+            .and_then(|o| o.as_ref().err().cloned()),
     }
 }
 
@@ -434,14 +560,6 @@ fn freeze_status(app: State<App>) -> Status {
 fn freeze_pause(paused: bool, app: State<App>) {
     if let Some(progress) = &app.job.lock().unwrap().progress {
         progress.set_paused(paused);
-    }
-}
-
-#[tauri::command]
-fn freeze_stop(app: State<App>) {
-    if let Some(progress) = &app.job.lock().unwrap().progress {
-        progress.set_paused(false);
-        progress.cancel();
     }
 }
 
@@ -466,7 +584,10 @@ struct Leaving {
 fn leaving(app: State<App>) -> Option<Leaving> {
     let slot = app.job.lock().unwrap();
     let left = slot.leaving?.saturating_duration_since(Instant::now());
-    Some(Leaving { then: slot.then, seconds: left.as_secs_f64().ceil() as u64 })
+    Some(Leaving {
+        then: slot.then,
+        seconds: left.as_secs_f64().ceil() as u64,
+    })
 }
 
 #[tauri::command]
@@ -502,8 +623,14 @@ fn machine(app: tauri::AppHandle) -> Machine {
         memory_gb: (total_memory() + (1 << 29)) >> 30,
         freeze_gb: freeze::most_memory(total_memory()) >> 30,
         can_hibernate: can_hibernate(),
-        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
-        documents: app.path().document_dir().map(|p| p.join("Permafrost").display().to_string()).unwrap_or_default(),
+        threads: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4),
+        documents: app
+            .path()
+            .document_dir()
+            .map(|p| p.join("Permafrost").display().to_string())
+            .unwrap_or_default(),
     }
 }
 
@@ -524,14 +651,23 @@ fn load_state(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn save_state(state: serde_json::Value, app: tauri::AppHandle) -> Result<(), String> {
-    std::fs::write(state_path(&app)?, serde_json::to_vec_pretty(&state).map_err(err)?).map_err(err)
+    std::fs::write(
+        state_path(&app)?,
+        serde_json::to_vec_pretty(&state).map_err(err)?,
+    )
+    .map_err(err)
 }
 
 #[tauri::command]
 fn preview_image(path: String) -> Result<String, String> {
-    let picture = decode_image(&path).map_err(|e| format!("{e:#}"))?.thumbnail(372, 600).to_rgb8();
+    let picture = decode_image(&path)
+        .map_err(|e| format!("{e:#}"))?
+        .thumbnail(372, 600)
+        .to_rgb8();
     let mut out = std::io::Cursor::new(Vec::new());
-    picture.write_to(&mut out, image::ImageFormat::Jpeg).map_err(err)?;
+    picture
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .map_err(err)?;
     let body = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
     Ok(format!("data:image/jpeg;base64,{body}"))
 }
@@ -550,7 +686,11 @@ struct Found {
 }
 
 fn field(value: &serde_json::Value, names: &[&str]) -> String {
-    names.iter().find_map(|n| value.get(*n)?.as_str()).unwrap_or_default().to_string()
+    names
+        .iter()
+        .find_map(|n| value.get(*n)?.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Looks a game up on kryo.to, to fill in its name and art.
@@ -564,14 +704,21 @@ async fn find_on_kryoto(query: String) -> Result<Vec<Found>, String> {
             .call()
             .map_err(|e| anyhow!("kryo.to did not answer: {e}"))?
             .into_json()?;
-        let games = response.get("games").and_then(|g| g.as_array()).cloned().unwrap_or_default();
+        let games = response
+            .get("games")
+            .and_then(|g| g.as_array())
+            .cloned()
+            .unwrap_or_default();
         Ok(games
             .iter()
             .map(|g| Found {
                 slug: field(g, &["slug"]),
                 name: field(g, &["title"]),
                 version: field(g, &["version"]),
-                cover: [field(g, &["cover_vertical"]), field(g, &["cover"])].into_iter().find(|c| !c.is_empty()).unwrap_or_default(),
+                cover: [field(g, &["cover_vertical"]), field(g, &["cover"])]
+                    .into_iter()
+                    .find(|c| !c.is_empty())
+                    .unwrap_or_default(),
                 exe: field(g, &["game_executable_path"]).replace('\\', "/"),
                 args: field(g, &["game_executable_args"]),
                 nsfw: g.get("nsfw").and_then(|n| n.as_bool()).unwrap_or(false),
@@ -589,14 +736,26 @@ async fn find_on_kryoto(query: String) -> Result<Vec<Found>, String> {
 #[tauri::command]
 async fn fetch_cover(url: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<String> {
-        let parsed = url.strip_prefix("https://").context("Only https covers can be used.")?;
+        let parsed = url
+            .strip_prefix("https://")
+            .context("Only https covers can be used.")?;
         let host = parsed.split('/').next().unwrap_or_default();
-        if !(host == "kryo.to" || host.ends_with(".kryo.to") || host.ends_with("steamstatic.com") || host.ends_with("akamaihd.net")) {
+        if !(host == "kryo.to"
+            || host.ends_with(".kryo.to")
+            || host.ends_with("steamstatic.com")
+            || host.ends_with("akamaihd.net"))
+        {
             bail!("That cover is not on a known host.");
         }
         let mut body = Vec::new();
-        let response = ureq::get(&url).set("User-Agent", "kryoto-permafrost").call().map_err(|e| anyhow!("{e}"))?;
-        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 24 << 20), &mut body)?;
+        let response = ureq::get(&url)
+            .set("User-Agent", "kryoto-permafrost")
+            .call()
+            .map_err(|e| anyhow!("{e}"))?;
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(response.into_reader(), 24 << 20),
+            &mut body,
+        )?;
         let text = base64::engine::general_purpose::STANDARD.encode(body);
         Ok(format!("data:image/any;base64,{text}"))
     })
@@ -607,7 +766,10 @@ async fn fetch_cover(url: String) -> Result<String, String> {
 
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
-    std::process::Command::new("explorer.exe").arg(path).spawn().map_err(err)?;
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map_err(err)?;
     Ok(())
 }
 
@@ -629,6 +791,8 @@ fn main() {
     tauri::Builder::default()
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
+            ensure_calibration,
+            run_benchmark,
             pick_folder,
             pick_file,
             inspect,
@@ -636,11 +800,12 @@ fn main() {
             start_freeze,
             freeze_status,
             freeze_pause,
-            freeze_stop,
             freeze_then,
             leaving,
             keep_on,
             interrupted,
+            pending_freeze,
+            discard_pending_freeze,
             machine,
             load_state,
             save_state,

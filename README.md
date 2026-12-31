@@ -1,6 +1,8 @@
-<p align="center"><img src="art/permafrost-banner.png" alt="Kryoto Permafrost"></p>
-
 # Kryoto Permafrost
+
+<!-- markdownlint-disable MD033 -->
+<p align="center"><img src="art/permafrost-banner.png" alt="Kryoto Permafrost"></p>
+<!-- markdownlint-enable MD033 -->
 
 Freeze a game folder into a `.kryo` repack: much smaller than the game, with its own setup that
 thaws it back bit for bit. Windows.
@@ -43,15 +45,16 @@ the game unpacks. It carries the game's icon, and a tune of its own, or yours.
 
 **Additional features.** Optional languages and bonus content as separate downloads. Split
 parts for upload limits. Runtimes installed quietly. Shortcuts, an uninstaller, the Windows
-programs list. Pause, and carry on after a stop, on both the freeze and the install. A limit on
-memory for weak PCs. Silent installs.
+programs list. Pause and resume on both the freeze and the install. If a freeze is interrupted by
+an unexpected app or system exit, the desktop app can offer a one-click continuation. Completed
+blocks are checked before they are reused. A limit on memory for weak PCs. Silent installs.
 
 ## How small
 
 OneShot, 770 MB, on 6 threads with 8 GB of memory. Every repack was checked byte for byte.
 
-| | Size | Ratio | Time |
-|---|---|---|---|
+| Mode | Size | Ratio | Time |
+| --- | --- | --- | --- |
 | 7-Zip, `-mx=9` | 249.0 MB | 32.3% | 1m 46s |
 | Frost | 272.6 MB | 35.4% | 44s |
 | Deep Freeze | 214.0 MB | 27.8% | 6m 34s |
@@ -61,6 +64,37 @@ How far a game goes depends on what's in it. Absolute Zero's bigger dictionary p
 games, not ones this size. Music and video that are already compressed stay about the same size
 here: they were 95 MB of that 213. A game shipped as one packed or encrypted file, like Ultimate
 Custom Night, barely moves (99%), with any tool.
+
+## Hardware benchmark
+
+Permafrost calibrates hardware using generated synthetic data; no installed game or personal
+files are read. On the first desktop-app launch, it tests CPU thread scaling, records available
+and total RAM, and saves a hardware profile. The CLI does the same before its first freeze unless
+a valid profile already exists.
+
+The benchmark uses a fixed Deep Freeze workload only to compare thread counts. It does **not**
+choose or change the user's compression level: Frost, Deep Freeze and Absolute Zero remain
+separate choices. The measured thread count and safe memory budget are applied automatically
+unless the user explicitly chooses different values.
+
+Run the benchmark again from the app's **Benchmark** button or with the CLI:
+
+```powershell
+cargo build --release -p permafrost-cli
+.\target\release\permafrost.exe benchmark
+```
+
+Permafrost does not raise the Windows process priority during a freeze or thaw. Process
+priority is process-wide and would also affect the desktop UI, potentially making the app and
+system less responsive under heavy CPU load. The memory budget and live free-memory gate govern
+RAM use; GPU scheduling priority is not applicable because this build has no GPU workload.
+
+The current compression pipeline does not include GPU-accelerated codecs, so a GPU is not used
+or claimed as a performance advantage. The profile records that GPU acceleration is unavailable
+in this build. The synthetic workload is a repeatable baseline, not a guarantee of performance
+for every game's particular files. Every calibration run must pass byte-for-byte reconstruction
+verification. The profile is shared by the app and CLI; rerun it after a Permafrost update or
+when you want to refresh the hardware measurements.
 
 ## Quick start
 
@@ -75,7 +109,7 @@ pnpm app:build     # target/release/kryoto-permafrost.exe
 ## Layout
 
 | Path | What's there |
-|---|---|
+| --- | --- |
 | `crates/kryo/` | the format: freezing, thawing, codecs |
 | `crates/setup/` | the setup players run, drawn pixel by pixel |
 | `crates/cli/` | `permafrost`, for scripts and batch runs |

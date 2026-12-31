@@ -23,10 +23,8 @@ const CHORDS: [[i32; 4]; 8] = [
 
 /// Sixteenth steps of the melody over eight bars, as chord tones. -1 rests.
 const MELODY: [i8; 32] = [
-    3, -1, 2, 1, 2, -1, 3, -1,
-    2, -1, 1, 0, 1, -1, -1, -1,
-    3, -1, 3, 2, 1, -1, 2, -1,
-    0, -1, 1, 2, 3, -1, -1, -1,
+    3, -1, 2, 1, 2, -1, 3, -1, 2, -1, 1, 0, 1, -1, -1, -1, 3, -1, 3, 2, 1, -1, 2, -1, 0, -1, 1, 2,
+    3, -1, -1, -1,
 ];
 
 fn pitch(semitones: i32) -> f32 {
@@ -34,7 +32,11 @@ fn pitch(semitones: i32) -> f32 {
 }
 
 fn pulse(phase: f32, duty: f32) -> f32 {
-    if phase.fract() < duty { 1.0 } else { -1.0 }
+    if phase.fract() < duty {
+        1.0
+    } else {
+        -1.0
+    }
 }
 
 fn triangle(phase: f32) -> f32 {
@@ -60,7 +62,9 @@ fn sample(t: f32) -> (f32, f32) {
     if tone >= 0 && bar >= 2 {
         let since = t % (STEP * 4.0);
         let vibrato = 1.0 + 0.004 * (t * 34.0).sin();
-        lead = pulse(t * pitch(chord[tone as usize] + 24) * vibrato, 0.5) * (-since * 2.8).exp() * 0.26;
+        lead = pulse(t * pitch(chord[tone as usize] + 24) * vibrato, 0.5)
+            * (-since * 2.8).exp()
+            * 0.26;
     }
 
     let hat = if step.is_multiple_of(2) {
@@ -99,7 +103,11 @@ impl Drop for Player {
     }
 }
 
-fn play(music: Option<Vec<i16>>, muted: &AtomicBool, stop: &AtomicBool) -> windows::core::Result<()> {
+fn play(
+    music: Option<Vec<i16>>,
+    muted: &AtomicBool,
+    stop: &AtomicBool,
+) -> windows::core::Result<()> {
     const FRAMES: usize = 4096;
     const BUFFERS: usize = 4;
     let format = WAVEFORMATEX {
@@ -113,7 +121,16 @@ fn play(music: Option<Vec<i16>>, muted: &AtomicBool, stop: &AtomicBool) -> windo
     };
     let mut device = HWAVEOUT::default();
     // SAFETY: the handle and format outlive the call; no callback is registered.
-    let opened = unsafe { waveOutOpen(Some(&mut device), WAVE_MAPPER, &format, None, None, CALLBACK_NULL) };
+    let opened = unsafe {
+        waveOutOpen(
+            Some(&mut device),
+            WAVE_MAPPER,
+            &format,
+            None,
+            None,
+            CALLBACK_NULL,
+        )
+    };
     if opened != 0 {
         return Ok(());
     }
@@ -132,12 +149,19 @@ fn play(music: Option<Vec<i16>>, muted: &AtomicBool, stop: &AtomicBool) -> windo
     let mut fade = 0f32;
     let mut fill = |buffer: &mut [i16]| {
         for frame in buffer.as_chunks_mut::<2>().0 {
-            let target = if muted.load(Ordering::Relaxed) { 0.0 } else { 1.0 };
+            let target = if muted.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                1.0
+            };
             fade += (target - fade) * 0.0006;
             let (l, r) = match &music {
                 Some(data) if !data.is_empty() => {
                     let i = (position * 2) % data.len();
-                    (data[i] as f32 / 32768.0, data[(i + 1) % data.len()] as f32 / 32768.0)
+                    (
+                        data[i] as f32 / 32768.0,
+                        data[(i + 1) % data.len()] as f32 / 32768.0,
+                    )
                 }
                 _ => sample(position as f32 / RATE as f32),
             };

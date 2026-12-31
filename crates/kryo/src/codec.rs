@@ -38,7 +38,13 @@ pub fn decoder<'a, R: Read + 'a>(codec: Codec, packed: R) -> Result<Box<dyn Read
             d.window_log_max(window_log.max(10) as u32)?;
             Box::new(d)
         }
-        Codec::Lzma2 { dict, lc, lp, pb, filter } => {
+        Codec::Lzma2 {
+            dict,
+            lc,
+            lp,
+            pb,
+            filter,
+        } => {
             let opts = lzma_options(dict, lc, lp, pb)?;
             let chain = filter_chain(filter, &opts)?;
             let stream = Stream::new_raw_decoder(&chain).context("starting LZMA2")?;
@@ -86,7 +92,13 @@ mod encode {
                     e.long_distance_matching(true)?;
                     Encoder::Zstd(e)
                 }
-                Codec::Lzma2 { dict, lc, lp, pb, filter } => {
+                Codec::Lzma2 {
+                    dict,
+                    lc,
+                    lp,
+                    pb,
+                    filter,
+                } => {
                     let mut opts = lzma_options(dict, lc, lp, pb)?;
                     opts.mode(Mode::Normal)
                         .match_finder(MatchFinder::BinaryTree4)
@@ -124,11 +136,28 @@ mod encode {
     }
 
     /// Bytes this codec turns `sample` into. Used to pick settings for a block.
-    pub fn trial(codec: Codec, sample: &[u8]) -> Result<usize> {
-        let quick = Effort { nice_len: 64, depth: 0 };
-        let mut encoder = Encoder::new(codec, quick, 3, Counter(0))?;
-        encoder.write_all(sample)?;
-        Ok(encoder.finish()?.0)
+    pub fn trial(codec: Codec, sample: &[u8], effort: Effort, zstd_level: i32) -> Result<usize> {
+        trial_with_checkpoint(codec, sample, effort, zstd_level, || Ok(()))
+    }
+
+    /// Like `trial`, but yields to cancellation between small input pieces.
+    pub fn trial_with_checkpoint(
+        codec: Codec,
+        sample: &[u8],
+        effort: Effort,
+        zstd_level: i32,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<usize> {
+        const PIECE: usize = 32 * 1024;
+        let mut encoder = Encoder::new(codec, effort, zstd_level, Counter(0))?;
+        for piece in sample.chunks(PIECE) {
+            checkpoint()?;
+            encoder.write_all(piece)?;
+        }
+        checkpoint()?;
+        let size = encoder.finish()?.0;
+        checkpoint()?;
+        Ok(size)
     }
 
     struct Counter(usize);

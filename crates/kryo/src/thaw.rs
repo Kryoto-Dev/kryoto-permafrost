@@ -27,8 +27,14 @@ pub struct Source {
 
 impl Source {
     pub fn new(container: &Path) -> Self {
-        let dir = container.parent().map(Path::to_path_buf).unwrap_or_default();
-        Source { container: container.to_path_buf(), dir }
+        let dir = container
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        Source {
+            container: container.to_path_buf(),
+            dir,
+        }
     }
 
     fn volume_path(&self, volume: &Volume) -> PathBuf {
@@ -101,14 +107,20 @@ impl Read for BlockReader<'_> {
             let take = (volume.len - inside).min(self.left).min(buf.len() as u64) as usize;
             let n = file.read(&mut buf[..take])?;
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "a repack file is cut short"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "a repack file is cut short",
+                ));
             }
             self.hasher.update(&buf[..n]);
             self.position += n as u64;
             self.left -= n as u64;
             return Ok(n);
         }
-        Err(io::Error::new(io::ErrorKind::UnexpectedEof, "a repack file is missing data"))
+        Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "a repack file is missing data",
+        ))
     }
 }
 
@@ -120,18 +132,59 @@ pub enum Target<'a> {
     Compare(&'a Path),
 }
 
-/// Turns a stored path into a real one, refusing anything that climbs out of the folder.
+/// True for symbolic links on Unix and all reparse points on Windows (including junctions).
+fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Turns a stored path into a real one, refusing traversal and existing link/reparse components.
+///
+/// This catches pre-existing symlinks and Windows junctions. It is a check before later file
+/// operations, not a race-free handle-relative sandbox against another process changing the
+/// destination concurrently.
 pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf> {
     let mut out = root.to_path_buf();
+    let mut existing = vec![root.to_path_buf()];
     for part in Path::new(relative).components() {
         match part {
-            PathPart::Normal(name) => out.push(name),
+            PathPart::Normal(name) => {
+                out.push(name);
+                existing.push(out.clone());
+            }
             PathPart::CurDir => {}
             _ => bail!("This repack holds an unsafe path: {relative}"),
         }
     }
     if relative.contains(':') {
         bail!("This repack holds an unsafe path: {relative}");
+    }
+    for path in existing {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if is_link_or_reparse_point(&metadata) => {
+                bail!(
+                    "This install path contains a symbolic link or reparse point: {}",
+                    path.display()
+                );
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("checking install path {}", path.display()))
+            }
+        }
     }
     Ok(out)
 }
@@ -196,7 +249,12 @@ struct Output<'a> {
 
 impl<'a> Output<'a> {
     fn new(target: Target<'a>, files: &'a [FileEntry]) -> Self {
-        Output { target, files, open: None, scratch: Vec::new() }
+        Output {
+            target,
+            files,
+            open: None,
+            scratch: Vec::new(),
+        }
     }
 
     fn put(&mut self, file: u32, offset: u64, data: &[u8]) -> Result<()> {
@@ -220,7 +278,10 @@ impl<'a> Output<'a> {
                 self.scratch.resize(data.len(), 0);
                 read_at(handle, offset, &mut self.scratch)?;
                 if self.scratch != data {
-                    bail!("{} did not come back the same at byte {offset}", self.files[file as usize].path);
+                    bail!(
+                        "{} did not come back the same at byte {offset}",
+                        self.files[file as usize].path
+                    );
                 }
             }
         }
@@ -281,7 +342,10 @@ pub fn decode_block(
         }
         return Err(error);
     }
-    reader.drain().map_err(|e| anyhow!(e)).context("reading the repack")?;
+    reader
+        .drain()
+        .map_err(|e| anyhow!(e))
+        .context("reading the repack")?;
     if reader.hasher.finalize().as_bytes() != &block.hash {
         return Err(damaged(manifest, block));
     }
@@ -312,8 +376,12 @@ pub fn selection(manifest: &Manifest, selected: &[bool]) -> (Vec<usize>, Vec<usi
         let c = component as usize;
         manifest.components[c].required || selected.get(c).copied().unwrap_or(false)
     };
-    let files = (0..manifest.files.len()).filter(|&i| on(manifest.files[i].component)).collect();
-    let blocks = (0..manifest.blocks.len()).filter(|&i| on(manifest.blocks[i].component)).collect();
+    let files = (0..manifest.files.len())
+        .filter(|&i| on(manifest.files[i].component))
+        .collect();
+    let blocks = (0..manifest.blocks.len())
+        .filter(|&i| on(manifest.blocks[i].component))
+        .collect();
     (files, blocks)
 }
 
@@ -331,7 +399,9 @@ pub fn missing_volumes(manifest: &Manifest, source: &Source, selected: &[bool]) 
             continue;
         }
         for volume in &component.volumes {
-            let len = fs::metadata(source.volume_path(volume)).map(|m| m.len()).unwrap_or(0);
+            let len = fs::metadata(source.volume_path(volume))
+                .map(|m| m.len())
+                .unwrap_or(0);
             if len < volume.offset + volume.len {
                 missing.push(if volume.name.is_empty() {
                     "the setup file".to_string()
@@ -345,7 +415,12 @@ pub fn missing_volumes(manifest: &Manifest, source: &Source, selected: &[bool]) 
 }
 
 /// Reads the selected data and compares every block's hash. Writes nothing.
-pub fn check_data(manifest: &Manifest, source: &Source, selected: &[bool], progress: &Progress) -> Result<()> {
+pub fn check_data(
+    manifest: &Manifest,
+    source: &Source,
+    selected: &[bool],
+    progress: &Progress,
+) -> Result<()> {
     let (_, blocks) = selection(manifest, selected);
     let total = blocks.iter().map(|&b| manifest.blocks[b].packed).sum();
     progress.start(Stage::Checking, total);
@@ -389,7 +464,12 @@ pub fn can_resume(dest: &Path, manifest: &Manifest) -> bool {
     !resume_state(dest, manifest).is_empty()
 }
 
-fn prepare_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &Progress) -> Result<()> {
+fn prepare_files(
+    manifest: &Manifest,
+    files: &[usize],
+    dest: &Path,
+    progress: &Progress,
+) -> Result<()> {
     let mut made = HashSet::new();
     for dir in &manifest.empty_dirs {
         fs::create_dir_all(long_path(&safe_join(dest, dir)?))?;
@@ -400,7 +480,8 @@ fn prepare_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &P
         let path = long_path(&safe_join(dest, &entry.path)?);
         if let Some(parent) = path.parent() {
             if made.insert(parent.to_path_buf()) {
-                fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
             }
         }
         if let Ok(meta) = fs::metadata(&path) {
@@ -417,12 +498,20 @@ fn prepare_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &P
             .truncate(false)
             .open(&path)
             .with_context(|| format!("creating {}", entry.path))?;
-        file.set_len(entry.size).with_context(|| format!("making room for {}", entry.path))?;
+        file.set_len(entry.size)
+            .with_context(|| format!("making room for {}", entry.path))?;
     }
     Ok(())
 }
 
-fn copy_range(from: &File, from_offset: u64, to: &File, to_offset: u64, len: u64, buf: &mut [u8]) -> Result<()> {
+fn copy_range(
+    from: &File,
+    from_offset: u64,
+    to: &File,
+    to_offset: u64,
+    len: u64,
+    buf: &mut [u8],
+) -> Result<()> {
     let mut done = 0u64;
     while done < len {
         let n = (len - done).min(buf.len() as u64) as usize;
@@ -435,7 +524,12 @@ fn copy_range(from: &File, from_offset: u64, to: &File, to_offset: u64, len: u64
 
 /// Fills in every repeated range and duplicate file from the copy already on disk.
 /// Sources are always stored ranges, so the order does not matter.
-fn link_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &Progress) -> Result<()> {
+fn link_files(
+    manifest: &Manifest,
+    files: &[usize],
+    dest: &Path,
+    progress: &Progress,
+) -> Result<()> {
     let open_read = |index: usize| -> Result<File> {
         let path = long_path(&safe_join(dest, &manifest.files[index].path)?);
         File::open(path).with_context(|| format!("reading {}", manifest.files[index].path))
@@ -447,7 +541,9 @@ fn link_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &Prog
             continue;
         }
         progress.checkpoint()?;
-        let to = OpenOptions::new().write(true).open(long_path(&safe_join(dest, &entry.path)?))?;
+        let to = OpenOptions::new()
+            .write(true)
+            .open(long_path(&safe_join(dest, &entry.path)?))?;
         if let Some(original) = entry.copy_of {
             let from = open_read(original as usize)?;
             let source = &manifest.files[original as usize];
@@ -463,12 +559,25 @@ fn link_files(manifest: &Manifest, files: &[usize], dest: &Path, progress: &Prog
 
 /// Applies `entry`'s references onto `to`. A duplicate of a file with references gets them
 /// here too, since its original may not be finished when it is copied.
-fn copy_references(manifest: &Manifest, entry: &FileEntry, to: &File, buf: &mut [u8], dest: &Path) -> Result<()> {
+fn copy_references(
+    manifest: &Manifest,
+    entry: &FileEntry,
+    to: &File,
+    buf: &mut [u8],
+    dest: &Path,
+) -> Result<()> {
     for reference in &entry.references {
         let source = &manifest.files[reference.source as usize];
         let from = File::open(long_path(&safe_join(dest, &source.path)?))
             .with_context(|| format!("reading {}", source.path))?;
-        copy_range(&from, reference.source_offset, to, reference.offset, reference.len, buf)?;
+        copy_range(
+            &from,
+            reference.source_offset,
+            to,
+            reference.offset,
+            reference.len,
+            buf,
+        )?;
     }
     Ok(())
 }
@@ -504,28 +613,66 @@ fn finish_file(entry: &FileEntry, path: &Path) -> Result<()> {
 
 /// Installs the selection. If a run of this repack stopped partway, finished blocks are kept.
 pub fn thaw(manifest: &Manifest, options: &ThawOptions, progress: &Progress) -> Result<()> {
+    let _work_priority = crate::work_priority::WorkPriority::enter();
     let (files, blocks) = selection(manifest, &options.selected);
     let dest = options.dest.as_path();
     let missing = missing_volumes(manifest, &options.source, &options.selected);
     if !missing.is_empty() {
-        bail!("Missing or incomplete: {}. Put them next to the setup.", missing.join(", "));
+        bail!(
+            "Missing or incomplete: {}. Put them next to the setup.",
+            missing.join(", ")
+        );
     }
 
     progress.start(Stage::Unpacking, 0);
     fs::create_dir_all(long_path(dest)).with_context(|| format!("creating {}", dest.display()))?;
-    let done = resume_state(dest, manifest);
+    let recorded_done = resume_state(dest, manifest);
     let resume_path = dest.join(RESUME_FILE);
-    if done.is_empty() {
+    if recorded_done.is_empty() {
         let mut state = File::create(&resume_path).context("writing to the install folder")?;
         writeln!(state, "{}", hex(&manifest.set_id))?;
     }
     prepare_files(manifest, &files, dest, progress)?;
 
-    let mut work: Vec<usize> = blocks.iter().copied().filter(|b| !done.contains(b)).collect();
+    // A resume file is only a hint: validate each recorded block against the existing
+    // output before skipping it. This detects deleted, truncated, or modified output.
+    // Use a private progress object so this verification does not distort install progress.
+    let resume_check = Progress::new();
+    let mut done = HashSet::new();
+    for &index in &blocks {
+        if recorded_done.contains(&index)
+            && decode_block(
+                manifest,
+                &manifest.blocks[index],
+                &options.source,
+                Target::Compare(dest),
+                &resume_check,
+            )
+            .is_ok()
+        {
+            done.insert(index);
+        }
+    }
+
+    let mut work: Vec<usize> = blocks
+        .iter()
+        .copied()
+        .filter(|b| !done.contains(b))
+        .collect();
     work.sort_by_key(|&b| std::cmp::Reverse(manifest.blocks[b].stored));
-    let output_of = |b: usize| manifest.blocks[b].entries.iter().map(|e| e.out).sum::<u64>();
+    let output_of = |b: usize| {
+        manifest.blocks[b]
+            .entries
+            .iter()
+            .map(|e| e.out)
+            .sum::<u64>()
+    };
     let total: u64 = blocks.iter().map(|&b| output_of(b)).sum();
-    let already: u64 = blocks.iter().filter(|b| done.contains(b)).map(|&b| output_of(b)).sum();
+    let already: u64 = blocks
+        .iter()
+        .filter(|b| done.contains(b))
+        .map(|&b| output_of(b))
+        .sum();
     progress.start(Stage::Unpacking, total);
     progress.advance(already);
 
@@ -535,7 +682,13 @@ pub fn thaw(manifest: &Manifest, options: &ThawOptions, progress: &Progress) -> 
         let index = work[i];
         let block = &manifest.blocks[index];
         let _held = gate.hold(block.codec.decode_memory());
-        decode_block(manifest, block, &options.source, Target::Disk(dest), progress)?;
+        decode_block(
+            manifest,
+            block,
+            &options.source,
+            Target::Disk(dest),
+            progress,
+        )?;
         let mut state = state.lock().unwrap();
         writeln!(state, "{index}")?;
         state.flush()?;
@@ -559,9 +712,13 @@ pub fn thaw(manifest: &Manifest, options: &ThawOptions, progress: &Progress) -> 
             let entry = &manifest.files[files[i]];
             let path = long_path(&safe_join(dest, &entry.path)?);
             progress.set_detail(&entry.path);
-            let hash = hash_file(&path, progress).with_context(|| format!("checking {}", entry.path))?;
+            let hash =
+                hash_file(&path, progress).with_context(|| format!("checking {}", entry.path))?;
             if hash != entry.hash {
-                bail!("{} did not install correctly. Check the disk, then install again.", entry.path);
+                bail!(
+                    "{} did not install correctly. Check the disk, then install again.",
+                    entry.path
+                );
             }
             Ok(())
         })?;
@@ -589,7 +746,12 @@ pub fn test_against(
     free: Option<fn() -> u64>,
     progress: &Progress,
 ) -> Result<()> {
-    let total: u64 = manifest.blocks.iter().flat_map(|b| &b.entries).map(|e| e.out).sum();
+    let total: u64 = manifest
+        .blocks
+        .iter()
+        .flat_map(|b| &b.entries)
+        .map(|e| e.out)
+        .sum();
     progress.start(Stage::Testing, total);
     let gate = MemoryGate::watching(memory.max(manifest.peak_block_memory()), free);
     let mut order: Vec<usize> = (0..manifest.blocks.len()).collect();

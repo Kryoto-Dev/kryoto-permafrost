@@ -58,7 +58,9 @@ fn paste_text() -> Option<String> {
                 while *data.add(len) != 0 {
                     len += 1;
                 }
-                text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(data, len)));
+                text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                    data, len,
+                )));
                 let _ = GlobalUnlock(global);
             }
         }
@@ -75,7 +77,12 @@ fn dpi_scale(hwnd: HWND) -> f32 {
 fn draw(hwnd: HWND, window: &mut Window) {
     let mut signals = Signals::default();
     let input = std::mem::take(&mut window.input);
-    let held = Input { x: input.x, y: input.y, down: input.down, ..Default::default() };
+    let held = Input {
+        x: input.x,
+        y: input.y,
+        down: input.down,
+        ..Default::default()
+    };
     window.app.frame(&mut window.canvas, &input, &mut signals);
     window.input = held;
 
@@ -89,11 +96,27 @@ fn draw(hwnd: HWND, window: &mut Window) {
         biCompression: BI_RGB.0,
         ..Default::default()
     };
-    let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
+    let info = BITMAPINFO {
+        bmiHeader: header,
+        ..Default::default()
+    };
     // SAFETY: the pixels match the bitmap header, and the DC is released.
     unsafe {
         let dc = GetDC(Some(hwnd));
-        SetDIBitsToDevice(dc, 0, 0, c.width as u32, c.height as u32, 0, 0, 0, c.height as u32, c.px.as_ptr() as *const _, &info, DIB_RGB_COLORS);
+        SetDIBitsToDevice(
+            dc,
+            0,
+            0,
+            c.width as u32,
+            c.height as u32,
+            0,
+            0,
+            0,
+            c.height as u32,
+            c.px.as_ptr() as *const _,
+            &info,
+            DIB_RGB_COLORS,
+        );
         ReleaseDC(Some(hwnd), dc);
     }
 
@@ -101,7 +124,12 @@ fn draw(hwnd: HWND, window: &mut Window) {
         // SAFETY: standard way to let the shell move a borderless window.
         unsafe {
             let _ = ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+            SendMessageW(
+                hwnd,
+                WM_NCLBUTTONDOWN,
+                Some(WPARAM(HTCAPTION as usize)),
+                Some(LPARAM(0)),
+            );
         }
     }
     if signals.minimise {
@@ -222,7 +250,15 @@ extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM
             });
             // SAFETY: our own window.
             unsafe {
-                let _ = SetWindowPos(hwnd, None, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
             LRESULT(0)
         }
@@ -248,7 +284,8 @@ fn open_window(app: App, title: &str) -> Result<()> {
             lpszClassName: w!("KryotoSetup"),
             lpfnWndProc: Some(proc),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: LoadIconW(Some(instance.into()), windows::core::PCWSTR(1 as _)).unwrap_or_default(),
+            hIcon: LoadIconW(Some(instance.into()), windows::core::PCWSTR(1 as _))
+                .unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassW(&class);
@@ -271,13 +308,22 @@ fn open_window(app: App, title: &str) -> Result<()> {
             None,
         )?;
         let corners = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corners as *const _ as *const _,
+            4,
+        );
         let scale = dpi_scale(hwnd);
         let mut app = app;
         app.set_window(hwnd);
         let canvas = Canvas::new((WIDTH * scale) as i32, (HEIGHT * scale) as i32, scale);
         WINDOW.with(|cell| {
-            *cell.borrow_mut() = Some(Window { app, canvas, input: Input::default() });
+            *cell.borrow_mut() = Some(Window {
+                app,
+                canvas,
+                input: Input::default(),
+            });
         });
         let _ = ShowWindow(hwnd, SW_SHOW);
         SetTimer(Some(hwnd), 1, 33, None);
@@ -293,7 +339,12 @@ fn open_window(app: App, title: &str) -> Result<()> {
 fn message_box(text: &str) {
     // SAFETY: strings outlive the call.
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("Kryoto Setup"), MB_ICONERROR | MB_OK);
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("Kryoto Setup"),
+            MB_ICONERROR | MB_OK,
+        );
     }
 }
 
@@ -354,18 +405,27 @@ fn silent_install(args: &Args, container: &std::path::Path) -> Result<()> {
     let (manifest, _) = open_repack(container)?;
     let selected: Vec<bool> = match &args.parts {
         Some(parts) => parts.chars().map(|c| c == '1').collect(),
-        None => manifest.components.iter().map(|c| c.selected || c.required).collect(),
+        None => manifest
+            .components
+            .iter()
+            .map(|c| c.selected || c.required)
+            .collect(),
     };
     let dest = match &args.dir {
         Some(dir) => PathBuf::from(dir),
-        None => system::default_dest(&manifest.game.title, thaw::selection_size(&manifest, &selected)),
+        None => system::default_dest(
+            &manifest.game.title,
+            thaw::selection_size(&manifest, &selected),
+        ),
     };
     let (_, available) = system::memory();
     let options = ThawOptions {
         dest: dest.clone(),
         source: Source::new(container),
         selected: selected.clone(),
-        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2),
+        threads: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2),
         memory: available / 10 * 6,
         verify: args.verify.unwrap_or(true),
     };
@@ -374,7 +434,10 @@ fn silent_install(args: &Args, container: &std::path::Path) -> Result<()> {
     system::finish_install(system::Finish {
         manifest: &manifest,
         dest: &dest,
-        files: files.iter().map(|&i| manifest.files[i].path.clone()).collect(),
+        files: files
+            .iter()
+            .map(|&i| manifest.files[i].path.clone())
+            .collect(),
         desktop: args.desktop.unwrap_or(true),
         start_menu: args.start_menu.unwrap_or(true),
     })
@@ -433,7 +496,15 @@ fn run() -> Result<()> {
             }
             return Ok(());
         };
-        let mut app = App::new(None, None, Assets { tune: false, ..Default::default() }, true);
+        let mut app = App::new(
+            None,
+            None,
+            Assets {
+                tune: false,
+                ..Default::default()
+            },
+            true,
+        );
         app.page = Page::Uninstall;
         let title = format!("Remove {}", info.title);
         app.uninstall = Some((dir, info));
@@ -463,7 +534,10 @@ fn run() -> Result<()> {
     }
 
     if !required_missing.is_empty() {
-        bail!("Missing or incomplete: {}.\nPut them in the same folder as this setup.", required_missing.join(", "));
+        bail!(
+            "Missing or incomplete: {}.\nPut them in the same folder as this setup.",
+            required_missing.join(", ")
+        );
     }
     if let Some(dir) = &args.dir {
         app.choices.dest = dir.clone();
@@ -487,7 +561,8 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(e) = run() {
-        let silent = std::env::args().any(|a| a.eq_ignore_ascii_case("/silent") || a.eq_ignore_ascii_case("/verysilent"));
+        let silent = std::env::args()
+            .any(|a| a.eq_ignore_ascii_case("/silent") || a.eq_ignore_ascii_case("/verysilent"));
         if silent {
             eprintln!("{e:#}");
         } else {

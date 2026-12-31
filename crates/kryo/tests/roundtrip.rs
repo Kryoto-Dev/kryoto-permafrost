@@ -20,7 +20,9 @@ fn scratch(name: &str) -> PathBuf {
 fn noise(len: usize, mut seed: u64) -> Vec<u8> {
     (0..len)
         .map(|_| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 56) as u8
         })
         .collect()
@@ -132,7 +134,11 @@ fn options(source: &Path, out: &Path, level: Level) -> Options {
         source: source.to_path_buf(),
         out_dir: out.to_path_buf(),
         name: "Test".into(),
-        game: Game { title: "Test".into(), exe: "game.exe".into(), ..Default::default() },
+        game: Game {
+            title: "Test".into(),
+            exe: "game.exe".into(),
+            ..Default::default()
+        },
         level,
         memory: 2 << 30,
         free_memory: None,
@@ -152,7 +158,11 @@ fn contents(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            let key = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let key = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             if path.is_dir() {
                 out.insert(format!("{key}/"), Vec::new());
                 walk(&path, root, out);
@@ -166,7 +176,12 @@ fn contents(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn install(manifest: &Manifest, repack: &Path, dest: &Path, selected: Vec<bool>) -> anyhow::Result<()> {
+fn install(
+    manifest: &Manifest,
+    repack: &Path,
+    dest: &Path,
+    selected: Vec<bool>,
+) -> anyhow::Result<()> {
     thaw(
         manifest,
         &ThawOptions {
@@ -183,15 +198,27 @@ fn install(manifest: &Manifest, repack: &Path, dest: &Path, selected: Vec<bool>)
 
 #[test]
 fn every_level_comes_back_identical() {
-    for (name, level) in [("frost", Level::Frost), ("deep", Level::DeepFreeze), ("zero", Level::AbsoluteZero)] {
+    for (name, level) in [
+        ("frost", Level::Frost),
+        ("deep", Level::DeepFreeze),
+        ("zero", Level::AbsoluteZero),
+    ] {
         let dir = scratch(&format!("level-{name}"));
         let (source, out, dest) = (dir.join("src"), dir.join("out"), dir.join("dest"));
         game(&source);
         let report = freeze(&options(&source, &out, level), &Progress::new()).unwrap();
         assert!(report.total_output < report.original);
-        assert!(report.duplicate_bytes >= 1_200_000, "repeats were missed: {}", report.duplicate_bytes);
+        assert!(
+            report.duplicate_bytes >= 1_200_000,
+            "repeats were missed: {}",
+            report.duplicate_bytes
+        );
         if level != Level::Frost {
-            assert!(report.unwrapped_streams >= 7, "only {} streams opened", report.unwrapped_streams);
+            assert!(
+                report.unwrapped_streams >= 7,
+                "only {} streams opened",
+                report.unwrapped_streams
+            );
         }
         let repack = out.join("Test.kryo");
         let (manifest, _) = open_repack(&repack).unwrap();
@@ -238,7 +265,10 @@ fn an_optional_part_can_be_left_out() {
     assert!(missing_volumes(&manifest, &Source::new(&repack), &selected).is_empty());
     install(&manifest, &repack, &dest, selected).unwrap();
     assert!(!dest.join("lang").exists());
-    assert_eq!(fs::read(dest.join("data/second.bin")).unwrap(), fs::read(source.join("data/second.bin")).unwrap());
+    assert_eq!(
+        fs::read(dest.join("data/second.bin")).unwrap(),
+        fs::read(source.join("data/second.bin")).unwrap()
+    );
 }
 
 #[test]
@@ -257,7 +287,11 @@ fn an_optional_part_can_lean_on_the_main_game() {
     freeze(&job, &Progress::new()).unwrap();
     let repack = out.join("Test.kryo");
     let (manifest, _) = open_repack(&repack).unwrap();
-    let copy = manifest.files.iter().find(|f| f.path.ends_with("voice-copy.bin")).unwrap();
+    let copy = manifest
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("voice-copy.bin"))
+        .unwrap();
     assert!(copy.copy_of.is_some());
     install(&manifest, &repack, &dest, vec![true, true]).unwrap();
     assert_eq!(contents(&source), contents(&dest));
@@ -291,6 +325,49 @@ fn a_stopped_install_carries_on() {
 }
 
 #[test]
+fn a_resume_rechecks_completed_block_output() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = scratch("resume-tampered-output");
+    let (source, out, dest) = (dir.join("src"), dir.join("out"), dir.join("dest"));
+    game(&source);
+    freeze(&options(&source, &out, Level::Frost), &Progress::new()).unwrap();
+    let repack = out.join("Test.kryo");
+    let (manifest, _) = open_repack(&repack).unwrap();
+    install(&manifest, &repack, &dest, vec![true]).unwrap();
+
+    let block_index = 0usize;
+    let block = &manifest.blocks[block_index];
+    let entry = block.entries.iter().find(|entry| entry.out > 0).unwrap();
+    let output = dest.join(&manifest.files[entry.file as usize].path);
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(output)
+        .unwrap();
+    file.seek(SeekFrom::Start(entry.offset)).unwrap();
+    let mut byte = [0u8; 1];
+    std::io::Read::read_exact(&mut file, &mut byte).unwrap();
+    byte[0] ^= 0xff;
+    file.seek(SeekFrom::Start(entry.offset)).unwrap();
+    file.write_all(&byte).unwrap();
+
+    let set_id = manifest
+        .set_id
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    fs::write(
+        dest.join(".kryo-thaw"),
+        format!("{set_id}\n{block_index}\n"),
+    )
+    .unwrap();
+
+    install(&manifest, &repack, &dest, vec![true]).unwrap();
+    assert_eq!(contents(&source), contents(&dest));
+}
+
+#[test]
 fn a_stopped_freeze_keeps_finished_blocks() {
     let dir = scratch("freeze-resume");
     let (source, out, dest) = (dir.join("src"), dir.join("out"), dir.join("dest"));
@@ -304,7 +381,11 @@ fn a_stopped_freeze_keeps_finished_blocks() {
     let (manifest, _) = open_repack(&repack).unwrap();
     install(&manifest, &repack, &dest, vec![true]).unwrap();
     assert_eq!(contents(&source), contents(&dest));
-    assert!(!fs::read_dir(&out).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".permafrost")));
+    assert!(!fs::read_dir(&out).unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".permafrost")));
 }
 
 #[test]
@@ -337,7 +418,10 @@ fn a_cut_off_part_is_reported_missing() {
     let (manifest, _) = open_repack(&repack).unwrap();
     let file = fs::OpenOptions::new().write(true).open(&repack).unwrap();
     file.set_len(1000).unwrap();
-    assert_eq!(missing_volumes(&manifest, &Source::new(&repack), &[true]), vec!["Test.kryo"]);
+    assert_eq!(
+        missing_volumes(&manifest, &Source::new(&repack), &[true]),
+        vec!["Test.kryo"]
+    );
 }
 
 #[test]
@@ -364,13 +448,35 @@ fn the_output_cannot_sit_inside_the_game() {
 #[test]
 fn paths_cannot_climb_out_of_the_install_folder() {
     let root = Path::new("install");
-    for path in ["../evil.dll", "a/../../evil.dll", "/etc/passwd", "C:/Windows/evil.dll", r"..\evil.dll"] {
+    for path in [
+        "../evil.dll",
+        "a/../../evil.dll",
+        "/etc/passwd",
+        "C:/Windows/evil.dll",
+        r"..\evil.dll",
+    ] {
         let joined = safe_join(root, path);
         if cfg!(windows) || !path.contains('\\') {
             assert!(joined.is_err(), "{path} got through");
         }
     }
     assert!(safe_join(root, "data/ok.bin").is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn install_paths_cannot_follow_existing_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let dir = scratch("symlink-path");
+    let root = dir.join("install");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, root.join("redirect")).unwrap();
+
+    assert!(safe_join(&root, "redirect/escaped.bin").is_err());
+    assert!(safe_join(&root, "ordinary/file.bin").is_ok());
 }
 
 #[test]

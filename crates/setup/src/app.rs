@@ -137,7 +137,12 @@ fn time_text(seconds: f32) -> String {
 }
 
 impl App {
-    pub fn new(manifest: Option<Manifest>, source: Option<Source>, assets: Assets, muted: bool) -> Self {
+    pub fn new(
+        manifest: Option<Manifest>,
+        source: Option<Source>,
+        assets: Assets,
+        muted: bool,
+    ) -> Self {
         let accent = match assets.accent {
             [0, 0, 0] => INK,
             [r, g, b] => (r as u32) << 16 | (g as u32) << 8 | b as u32,
@@ -147,9 +152,15 @@ impl App {
         let mut missing = Vec::new();
         let mut redists = false;
         if let Some(m) = &manifest {
-            selected = m.components.iter().map(|c| c.selected || c.required).collect();
+            selected = m
+                .components
+                .iter()
+                .map(|c| c.selected || c.required)
+                .collect();
             let needed = thaw::selection_size(m, &selected);
-            dest = system::default_dest(&m.game.title, needed).display().to_string();
+            dest = system::default_dest(&m.game.title, needed)
+                .display()
+                .to_string();
             redists = !m.redists.is_empty();
             if let Some(source) = &source {
                 // A part that was not downloaded simply cannot be ticked.
@@ -234,11 +245,30 @@ impl App {
 
     fn focus_ring(&self, c: &mut Canvas, id: i32, x: f32, y: f32, w: f32, h: f32, radius: f32) {
         if self.focus == id {
-            c.rounded(x - 3.0, y - 3.0, w + 6.0, h + 6.0, radius + 3.0, INK, 1.0, Some(1.5));
+            c.rounded(
+                x - 3.0,
+                y - 3.0,
+                w + 6.0,
+                h + 6.0,
+                radius + 3.0,
+                INK,
+                1.0,
+                Some(1.5),
+            );
         }
     }
 
-    fn button(&mut self, c: &mut Canvas, input: &Input, x: f32, y: f32, w: f32, label: &str, primary: bool, enabled: bool) -> bool {
+    fn button(
+        &mut self,
+        c: &mut Canvas,
+        input: &Input,
+        x: f32,
+        y: f32,
+        w: f32,
+        label: &str,
+        primary: bool,
+        enabled: bool,
+    ) -> bool {
         let id = self.id();
         let h = 40.0;
         let hover = enabled && Self::over(input, x, y, w, h);
@@ -246,7 +276,10 @@ impl App {
         let (fill, text) = match (primary, enabled) {
             (true, true) => (if hover { 0xffffff } else { INK }, BG),
             (true, false) => (0x2a2a2a, 0x6c6c6c),
-            (false, _) => (if hover { 0x242424 } else { 0x181818 }, if enabled { INK } else { 0x6c6c6c }),
+            (false, _) => (
+                if hover { 0x242424 } else { 0x181818 },
+                if enabled { INK } else { 0x6c6c6c },
+            ),
         };
         c.rounded(x, y, w, h, 20.0, fill, 1.0, None);
         if !primary {
@@ -258,15 +291,45 @@ impl App {
         fired
     }
 
-    fn checkbox(&mut self, c: &mut Canvas, input: &Input, x: f32, y: f32, w: f32, label: &str, note: &str, on: &mut bool, enabled: bool) {
+    fn checkbox(
+        &mut self,
+        c: &mut Canvas,
+        input: &Input,
+        x: f32,
+        y: f32,
+        w: f32,
+        label: &str,
+        note: &str,
+        on: &mut bool,
+        enabled: bool,
+    ) {
         let id = self.id();
         let hover = enabled && Self::over(input, x, y - 2.0, w, 22.0);
         if enabled && self.interact(input, id, x, y - 2.0, w, 22.0) {
             *on = !*on;
         }
-        c.rect(x, y, 16.0, 16.0, if hover { 0x262626 } else { 0x181818 }, 1.0);
-        for (bx, by, bw, bh) in [(0.0, 0.0, 16.0, 1.0), (0.0, 15.0, 16.0, 1.0), (0.0, 0.0, 1.0, 16.0), (15.0, 0.0, 1.0, 16.0)] {
-            c.rect(x + bx, y + by, bw, bh, if *on { self.accent } else { 0x4a4a4a }, 1.0);
+        c.rect(
+            x,
+            y,
+            16.0,
+            16.0,
+            if hover { 0x262626 } else { 0x181818 },
+            1.0,
+        );
+        for (bx, by, bw, bh) in [
+            (0.0, 0.0, 16.0, 1.0),
+            (0.0, 15.0, 16.0, 1.0),
+            (0.0, 0.0, 1.0, 16.0),
+            (15.0, 0.0, 1.0, 16.0),
+        ] {
+            c.rect(
+                x + bx,
+                y + by,
+                bw,
+                bh,
+                if *on { self.accent } else { 0x4a4a4a },
+                1.0,
+            );
         }
         if *on {
             c.rect(x + 4.0, y + 4.0, 8.0, 8.0, self.accent, 1.0);
@@ -324,12 +387,25 @@ impl App {
             self.choices.dest = chars.iter().collect();
         }
         c.rounded(x, y, w, h, 12.0, 0x141414, 1.0, None);
-        c.rounded(x, y, w, h, 12.0, if focused { MUTED } else { LINE }, 1.0, Some(1.0));
+        c.rounded(
+            x,
+            y,
+            w,
+            h,
+            12.0,
+            if focused { MUTED } else { LINE },
+            1.0,
+            Some(1.0),
+        );
         let text = c.fit(&self.choices.dest, 13.0, Face::Regular, w - 28.0, true);
         c.text(x + 14.0, y + 13.0, &text, 13.0, Face::Regular, INK);
         if focused && (self.seconds() * 2.0) as i32 % 2 == 0 {
             let before: String = chars[..self.caret].iter().collect();
-            let at = if text == self.choices.dest { c.text_width(&before, 13.0, Face::Regular) } else { w - 28.0 };
+            let at = if text == self.choices.dest {
+                c.text_width(&before, 13.0, Face::Regular)
+            } else {
+                w - 28.0
+            };
             c.rect(x + 14.0 + at, y + 11.0, 1.5, 18.0, self.accent, 1.0);
         }
     }
@@ -346,13 +422,82 @@ impl App {
         let (ox, oy) = (x + 9.0, y + 9.0);
         // Pixel icons on a 2-unit grid, like the rest of Kryoto's.
         let px: &[(i32, i32)] = match kind {
-            0 => &[(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (6, 0), (5, 1), (4, 2), (2, 4), (1, 5), (0, 6)],
+            0 => &[
+                (0, 0),
+                (1, 1),
+                (2, 2),
+                (3, 3),
+                (4, 4),
+                (5, 5),
+                (6, 6),
+                (6, 0),
+                (5, 1),
+                (4, 2),
+                (2, 4),
+                (1, 5),
+                (0, 6),
+            ],
             1 => &[(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5)],
-            2 => &[(0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2), (2, 3), (2, 4), (2, 5), (3, 0), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (3, 6), (5, 2), (5, 4), (6, 1), (6, 3), (6, 5)],
-            _ => &[(0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2), (2, 3), (2, 4), (2, 5), (3, 0), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (3, 6), (5, 2), (6, 3), (5, 4), (6, 1), (6, 5)],
+            2 => &[
+                (0, 2),
+                (0, 3),
+                (0, 4),
+                (1, 2),
+                (1, 3),
+                (1, 4),
+                (2, 1),
+                (2, 2),
+                (2, 3),
+                (2, 4),
+                (2, 5),
+                (3, 0),
+                (3, 1),
+                (3, 2),
+                (3, 3),
+                (3, 4),
+                (3, 5),
+                (3, 6),
+                (5, 2),
+                (5, 4),
+                (6, 1),
+                (6, 3),
+                (6, 5),
+            ],
+            _ => &[
+                (0, 2),
+                (0, 3),
+                (0, 4),
+                (1, 2),
+                (1, 3),
+                (1, 4),
+                (2, 1),
+                (2, 2),
+                (2, 3),
+                (2, 4),
+                (2, 5),
+                (3, 0),
+                (3, 1),
+                (3, 2),
+                (3, 3),
+                (3, 4),
+                (3, 5),
+                (3, 6),
+                (5, 2),
+                (6, 3),
+                (5, 4),
+                (6, 1),
+                (6, 5),
+            ],
         };
         for &(gx, gy) in px {
-            c.rect(ox + gx as f32 * 2.0, oy + gy as f32 * 2.0, 2.0, 2.0, ink, 1.0);
+            c.rect(
+                ox + gx as f32 * 2.0,
+                oy + gy as f32 * 2.0,
+                2.0,
+                2.0,
+                ink,
+                1.0,
+            );
         }
         self.focus_ring(c, id, x, y, s, s, 8.0);
         fired
@@ -391,24 +536,38 @@ impl App {
     }
 
     fn start_install(&mut self) {
-        let Some(manifest) = self.manifest.clone() else { return };
-        let Some(source) = self.source.clone() else { return };
+        let Some(manifest) = self.manifest.clone() else {
+            return;
+        };
+        let Some(source) = self.source.clone() else {
+            return;
+        };
         let dest = PathBuf::from(self.choices.dest.trim());
         let selected = self.choices.selected.clone();
         let (_, available) = system::memory();
         let low = self.choices.low_memory;
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
         let options = ThawOptions {
             dest: dest.clone(),
             source,
             selected: selected.clone(),
-            threads: if low { 1 } else { threads.saturating_sub(1).max(1) },
+            threads: if low {
+                1
+            } else {
+                threads.saturating_sub(1).max(1)
+            },
             memory: if low { 0 } else { available / 10 * 6 },
             verify: self.choices.verify,
         };
         let progress = self.progress.clone();
         let outcome = self.outcome.clone();
-        let (desktop, start_menu, redists) = (self.choices.desktop, self.choices.start_menu, self.choices.redists);
+        let (desktop, start_menu, redists) = (
+            self.choices.desktop,
+            self.choices.start_menu,
+            self.choices.redists,
+        );
         self.page = Page::Installing;
         self.begun = Some(Instant::now());
         self.last_sample = (Instant::now(), 0);
@@ -440,7 +599,9 @@ impl App {
     }
 
     fn welcome(&mut self, c: &mut Canvas, input: &Input) {
-        let Some(manifest) = self.manifest.clone() else { return };
+        let Some(manifest) = self.manifest.clone() else {
+            return;
+        };
         let x = ART_W + PAD;
         let w = WIDTH - x - PAD;
         let mut y = 46.0;
@@ -469,7 +630,10 @@ impl App {
             ("INSTALLED", size_text(needed)),
             ("DOWNLOAD", size_text(packed)),
             ("RATIO", format!("{:.1}%", packed as f32 * 100.0 / original)),
-            ("SAVED", size_text(manifest.stats.original.saturating_sub(packed))),
+            (
+                "SAVED",
+                size_text(manifest.stats.original.saturating_sub(packed)),
+            ),
         ];
         for (i, (label, value)) in stats.iter().enumerate() {
             let sx = x + i as f32 * (w / 4.0);
@@ -498,11 +662,26 @@ impl App {
         let enough = free.is_none_or(|f| f >= needed);
         let valid = dest.is_absolute() && self.choices.dest.trim().len() > 3;
         let space = match free {
-            Some(f) if !enough => format!("Not enough room: {} free, {} needed.", size_text(f), size_text(needed)),
+            Some(f) if !enough => format!(
+                "Not enough room: {} free, {} needed.",
+                size_text(f),
+                size_text(needed)
+            ),
             Some(f) => format!("{} free on this drive", size_text(f)),
             None => "Pick a drive that exists.".to_string(),
         };
-        c.text(x, y, &space, 12.0, Face::Regular, if enough && free.is_some() { MUTED } else { DANGER });
+        c.text(
+            x,
+            y,
+            &space,
+            12.0,
+            Face::Regular,
+            if enough && free.is_some() {
+                MUTED
+            } else {
+                DANGER
+            },
+        );
         y += 28.0;
 
         // Optional parts scroll if there are many of them.
@@ -516,7 +695,8 @@ impl App {
             let height = (list_bottom - y).max(24.0);
             let content = optional.len() as f32 * 24.0;
             if Self::over(input, x, y, w, height) {
-                self.scroll = (self.scroll - input.wheel * 24.0).clamp(0.0, (content - height).max(0.0));
+                self.scroll =
+                    (self.scroll - input.wheel * 24.0).clamp(0.0, (content - height).max(0.0));
             }
             c.clip(x - 4.0, y - 3.0, w + 8.0, height + 3.0);
             let mut row = y - self.scroll;
@@ -529,7 +709,17 @@ impl App {
                     format!("{}  {}", size_text(component.size), component.note)
                 };
                 let mut on = self.choices.selected[index];
-                self.checkbox(c, input, x, row + 2.0, w, &component.name, &note, &mut on, !unavailable);
+                self.checkbox(
+                    c,
+                    input,
+                    x,
+                    row + 2.0,
+                    w,
+                    &component.name,
+                    &note,
+                    &mut on,
+                    !unavailable,
+                );
                 self.choices.selected[index] = on;
                 row += 24.0;
             }
@@ -542,11 +732,51 @@ impl App {
         let has_redists = !manifest.redists.is_empty();
         let (mut desktop, mut start_menu) = (self.choices.desktop, self.choices.start_menu);
         let (mut verify, mut low) = (self.choices.verify, self.choices.low_memory);
-        self.checkbox(c, input, x, y2, column, "Desktop shortcut", "", &mut desktop, true);
-        self.checkbox(c, input, x + column, y2, column, "Check files after", "", &mut verify, true);
+        self.checkbox(
+            c,
+            input,
+            x,
+            y2,
+            column,
+            "Desktop shortcut",
+            "",
+            &mut desktop,
+            true,
+        );
+        self.checkbox(
+            c,
+            input,
+            x + column,
+            y2,
+            column,
+            "Check files after",
+            "",
+            &mut verify,
+            true,
+        );
         y2 += 24.0;
-        self.checkbox(c, input, x, y2, column, "Start menu shortcut", "", &mut start_menu, true);
-        self.checkbox(c, input, x + column, y2, column, "Use less memory", "", &mut low, true);
+        self.checkbox(
+            c,
+            input,
+            x,
+            y2,
+            column,
+            "Start menu shortcut",
+            "",
+            &mut start_menu,
+            true,
+        );
+        self.checkbox(
+            c,
+            input,
+            x + column,
+            y2,
+            column,
+            "Use less memory",
+            "",
+            &mut low,
+            true,
+        );
         self.choices.desktop = desktop;
         self.choices.start_menu = start_menu;
         self.choices.verify = verify;
@@ -554,15 +784,30 @@ impl App {
         let _ = (y, has_redists);
 
         let resumable = thaw::can_resume(&dest, &manifest);
-        let label = if resumable { "Continue install" } else { "Install" };
+        let label = if resumable {
+            "Continue install"
+        } else {
+            "Install"
+        };
         let ready = enough && valid && free.is_some();
         let by = HEIGHT - 66.0;
         if self.button(c, input, x, by, w, label, true, ready) {
             if system::can_write(&dest) {
                 self.start_install();
             } else {
-                let arg = |on: bool, flag: &str| if on { format!(" {flag}") } else { String::new() };
-                let parts: Vec<String> = self.choices.selected.iter().map(|&b| (b as u8).to_string()).collect();
+                let arg = |on: bool, flag: &str| {
+                    if on {
+                        format!(" {flag}")
+                    } else {
+                        String::new()
+                    }
+                };
+                let parts: Vec<String> = self
+                    .choices
+                    .selected
+                    .iter()
+                    .map(|&b| (b as u8).to_string())
+                    .collect();
                 let args = format!(
                     "--auto \"--dir={}\" --parts={}{}{}{}{}",
                     self.choices.dest.trim(),
@@ -595,7 +840,11 @@ impl App {
             Stage::Finishing => "Finishing up",
             _ => "Thawing",
         };
-        let manifest_title = self.manifest.as_ref().map(|m| m.game.title.clone()).unwrap_or_default();
+        let manifest_title = self
+            .manifest
+            .as_ref()
+            .map(|m| m.game.title.clone())
+            .unwrap_or_default();
         let title = c.fit(&manifest_title, 16.0, Face::Regular, w, false);
         c.text(x, 76.0, &title, 16.0, Face::Regular, MUTED);
         c.text(x, 104.0, label, 26.0, Face::Bold, INK);
@@ -612,14 +861,29 @@ impl App {
         let dt = at.elapsed().as_secs_f32();
         if dt >= 0.5 {
             let rate = done.saturating_sub(before) as f32 / dt;
-            self.speed = if self.speed == 0.0 { rate } else { self.speed * 0.8 + rate * 0.2 };
+            self.speed = if self.speed == 0.0 {
+                rate
+            } else {
+                self.speed * 0.8 + rate * 0.2
+            };
             self.last_sample = (Instant::now(), done);
         }
-        let left = if self.speed > 1.0 { total.saturating_sub(done) as f32 / self.speed } else { 0.0 };
+        let left = if self.speed > 1.0 {
+            total.saturating_sub(done) as f32 / self.speed
+        } else {
+            0.0
+        };
         let elapsed = self.begun.map(|b| b.elapsed().as_secs_f32()).unwrap_or(0.0);
         let columns = [
             ("SPEED", format!("{}/s", size_text(self.speed as u64))),
-            ("TIME LEFT", if left > 0.0 && !paused { time_text(left) } else { "...".into() }),
+            (
+                "TIME LEFT",
+                if left > 0.0 && !paused {
+                    time_text(left)
+                } else {
+                    "...".into()
+                },
+            ),
             ("ELAPSED", time_text(elapsed)),
         ];
         for (i, (name, value)) in columns.iter().enumerate() {
@@ -631,12 +895,31 @@ impl App {
         c.text(x, 342.0, &detail, 12.0, Face::Regular, MUTED);
 
         let mut shutdown = self.choices.shutdown;
-        self.checkbox(c, input, x, HEIGHT - 110.0, w, "Shut down this PC when it finishes", "", &mut shutdown, true);
+        self.checkbox(
+            c,
+            input,
+            x,
+            HEIGHT - 110.0,
+            w,
+            "Shut down this PC when it finishes",
+            "",
+            &mut shutdown,
+            true,
+        );
         self.choices.shutdown = shutdown;
 
         let half = (w - 12.0) / 2.0;
         let by = HEIGHT - 66.0;
-        if self.button(c, input, x, by, half, if paused { "Resume" } else { "Pause" }, false, true) {
+        if self.button(
+            c,
+            input,
+            x,
+            by,
+            half,
+            if paused { "Resume" } else { "Pause" },
+            false,
+            true,
+        ) {
             self.progress.set_paused(!paused);
         }
         if self.button(c, input, x + half + 12.0, by, half, "Stop", false, true) {
@@ -645,7 +928,9 @@ impl App {
     }
 
     fn done(&mut self, c: &mut Canvas, input: &Input, signals: &mut Signals) {
-        let Some(manifest) = self.manifest.clone() else { return };
+        let Some(manifest) = self.manifest.clone() else {
+            return;
+        };
         let x = ART_W + PAD;
         let w = WIDTH - x - PAD;
         let title = c_title(c, &manifest.game.title, w);
@@ -653,13 +938,32 @@ impl App {
         c.text(x, 104.0, "Ready to play", 26.0, Face::Bold, INK);
         let stats = &manifest.stats;
         let ratio = stats.packed as f32 * 100.0 / stats.original.max(1) as f32;
-        let line = format!("{} from {} ({ratio:.1}%) in {}.", size_text(stats.original), size_text(stats.packed), time_text(self.took as f32));
+        let line = format!(
+            "{} from {} ({ratio:.1}%) in {}.",
+            size_text(stats.original),
+            size_text(stats.packed),
+            time_text(self.took as f32)
+        );
         c.text(x, 150.0, &line, 13.0, Face::Regular, MUTED);
         if self.choices.verify {
-            c.text(x, 172.0, "Every file was checked and matches the original.", 13.0, Face::Regular, MUTED);
+            c.text(
+                x,
+                172.0,
+                "Every file was checked and matches the original.",
+                13.0,
+                Face::Regular,
+                MUTED,
+            );
         }
         if self.choices.shutdown {
-            c.text(x, 194.0, "This PC shuts down in a minute. Run shutdown /a to stop it.", 13.0, Face::Regular, DANGER);
+            c.text(
+                x,
+                194.0,
+                "This PC shuts down in a minute. Run shutdown /a to stop it.",
+                13.0,
+                Face::Regular,
+                DANGER,
+            );
         }
         let notes = manifest.game.notes.clone();
         if !notes.is_empty() {
@@ -690,7 +994,14 @@ impl App {
         let error = self.error.clone();
         let lines = c.wrap(&error, 13.0, Face::Regular, w);
         for (i, line) in lines.iter().take(12).enumerate() {
-            c.text(x, 150.0 + i as f32 * 20.0, line, 13.0, Face::Regular, DANGER);
+            c.text(
+                x,
+                150.0 + i as f32 * 20.0,
+                line,
+                13.0,
+                Face::Regular,
+                DANGER,
+            );
         }
         let by = HEIGHT - 66.0;
         let half = (w - 12.0) / 2.0;
@@ -714,15 +1025,31 @@ impl App {
     fn uninstall_page(&mut self, c: &mut Canvas, input: &Input, signals: &mut Signals) {
         let x = ART_W + PAD;
         let w = WIDTH - x - PAD;
-        let Some((dir, info)) = &self.uninstall else { return };
+        let Some((dir, info)) = &self.uninstall else {
+            return;
+        };
         let (dir, title, count) = (dir.clone(), info.title.clone(), info.files.len());
         let shown_title = c_title(c, &title, w);
         c.text(x, 76.0, &shown_title, 16.0, Face::Regular, MUTED);
         c.text(x, 104.0, "Remove this game?", 26.0, Face::Bold, INK);
-        c.text(x, 150.0, &format!("{count} files in"), 13.0, Face::Regular, MUTED);
+        c.text(
+            x,
+            150.0,
+            &format!("{count} files in"),
+            13.0,
+            Face::Regular,
+            MUTED,
+        );
         let shown = c.fit(&dir.display().to_string(), 13.0, Face::Regular, w, true);
         c.text(x, 172.0, &shown, 13.0, Face::Regular, INK);
-        c.text(x, 204.0, "Saves and anything else the game wrote stay.", 13.0, Face::Regular, MUTED);
+        c.text(
+            x,
+            204.0,
+            "Saves and anything else the game wrote stay.",
+            13.0,
+            Face::Regular,
+            MUTED,
+        );
         let by = HEIGHT - 66.0;
         let half = (w - 12.0) / 2.0;
         if self.button(c, input, x, by, half, "Keep it", false, true) {
@@ -770,14 +1097,54 @@ impl App {
         let (x, y) = ((WIDTH - w) / 2.0, (HEIGHT - h) / 2.0);
         c.rounded(x, y, w, h, 16.0, PANEL, 1.0, None);
         c.rounded(x, y, w, h, 16.0, LINE, 1.0, Some(1.0));
-        c.text(x + 24.0, y + 22.0, "Stop installing?", 17.0, Face::Bold, INK);
-        c.text(x + 24.0, y + 54.0, "Finished parts are kept. Run the setup again", 13.0, Face::Regular, MUTED);
-        c.text(x + 24.0, y + 74.0, "and it carries on from there.", 13.0, Face::Regular, MUTED);
+        c.text(
+            x + 24.0,
+            y + 22.0,
+            "Stop installing?",
+            17.0,
+            Face::Bold,
+            INK,
+        );
+        c.text(
+            x + 24.0,
+            y + 54.0,
+            "Finished parts are kept. Run the setup again",
+            13.0,
+            Face::Regular,
+            MUTED,
+        );
+        c.text(
+            x + 24.0,
+            y + 74.0,
+            "and it carries on from there.",
+            13.0,
+            Face::Regular,
+            MUTED,
+        );
         let half = (w - 60.0) / 2.0;
-        if self.button(c, input, x + 24.0, y + h - 60.0, half, "Keep going", true, true) || input.escape {
+        if self.button(
+            c,
+            input,
+            x + 24.0,
+            y + h - 60.0,
+            half,
+            "Keep going",
+            true,
+            true,
+        ) || input.escape
+        {
             self.confirm_close = false;
         }
-        if self.button(c, input, x + 36.0 + half, y + h - 60.0, half, "Stop", false, true) {
+        if self.button(
+            c,
+            input,
+            x + 36.0 + half,
+            y + h - 60.0,
+            half,
+            "Stop",
+            false,
+            true,
+        ) {
             self.confirm_close = false;
             self.progress.cancel();
             signals.close = false;
@@ -830,7 +1197,11 @@ impl App {
             self.focus = self.focus % self.controls + 1;
         }
         if input.back_tab && self.controls > 0 {
-            self.focus = if self.focus <= 1 { self.controls } else { self.focus - 1 };
+            self.focus = if self.focus <= 1 {
+                self.controls
+            } else {
+                self.focus - 1
+            };
         }
         if input.clicked {
             self.focus = -1;
@@ -844,15 +1215,37 @@ impl App {
         c.px.fill(BG);
         let time = self.seconds();
         let accent = self.accent;
-        art::panel(c, &self.frozen, self.assets.cover.as_ref(), 0.0, 0.0, ART_W, HEIGHT, self.show_thaw, time, accent);
+        art::panel(
+            c,
+            &self.frozen,
+            self.assets.cover.as_ref(),
+            0.0,
+            0.0,
+            ART_W,
+            HEIGHT,
+            self.show_thaw,
+            time,
+            accent,
+        );
         c.rect(ART_W, 0.0, 1.0, HEIGHT, LINE, 1.0);
 
         art::mark(c, ART_W + PAD + 14.0, 22.0, 28.0, |_| INK);
-        c.text(ART_W + PAD + 40.0, 15.0, "SETUP", 11.0, Face::Regular, MUTED);
+        c.text(
+            ART_W + PAD + 40.0,
+            15.0,
+            "SETUP",
+            11.0,
+            Face::Regular,
+            MUTED,
+        );
 
         let modal = self.confirm_close;
         // A dialog takes the mouse; the page below still draws.
-        let idle = Input { x: -1.0, y: -1.0, ..Default::default() };
+        let idle = Input {
+            x: -1.0,
+            y: -1.0,
+            ..Default::default()
+        };
         let page_input = if modal { idle } else { input.clone() };
         match self.page {
             Page::Welcome => self.welcome(c, &page_input),
@@ -864,18 +1257,46 @@ impl App {
             Page::Removed => self.removed(c, &page_input, signals),
         }
 
-        let site = self.manifest.as_ref().map(|m| m.game.website.clone()).unwrap_or_default();
+        let site = self
+            .manifest
+            .as_ref()
+            .map(|m| m.game.website.clone())
+            .unwrap_or_default();
         let footer_y = HEIGHT - 20.0;
-        let link = if site.is_empty() { "kryo.to".to_string() } else { site.trim_start_matches("https://").trim_end_matches('/').to_string() };
+        let link = if site.is_empty() {
+            "kryo.to".to_string()
+        } else {
+            site.trim_start_matches("https://")
+                .trim_end_matches('/')
+                .to_string()
+        };
         let tw = c.text_width(&link, 11.0, Face::Regular);
         let fx = WIDTH - PAD - tw;
         let id = self.id();
         let hover = !modal && Self::over(&page_input, fx, footer_y - 2.0, tw, 16.0);
         if !modal && self.interact(&page_input, id, fx, footer_y - 2.0, tw, 16.0) {
-            system::open_site(if site.is_empty() { "https://kryo.to" } else { &site });
+            system::open_site(if site.is_empty() {
+                "https://kryo.to"
+            } else {
+                &site
+            });
         }
-        c.text(fx, footer_y, &link, 11.0, Face::Regular, if hover { INK } else { MUTED });
-        c.text(ART_W + PAD, footer_y, "Permafrost", 11.0, Face::Regular, 0x5c5c5c);
+        c.text(
+            fx,
+            footer_y,
+            &link,
+            11.0,
+            Face::Regular,
+            if hover { INK } else { MUTED },
+        );
+        c.text(
+            ART_W + PAD,
+            footer_y,
+            "Permafrost",
+            11.0,
+            Face::Regular,
+            0x5c5c5c,
+        );
 
         self.title_bar(c, &page_input, signals);
         if modal {
@@ -905,7 +1326,10 @@ fn run_install(
 ) -> anyhow::Result<()> {
     thaw::thaw(manifest, options, progress)?;
     let (files, _) = thaw::selection(manifest, &options.selected);
-    let paths: Vec<String> = files.iter().map(|&i| manifest.files[i].path.clone()).collect();
+    let paths: Vec<String> = files
+        .iter()
+        .map(|&i| manifest.files[i].path.clone())
+        .collect();
     system::finish_install(system::Finish {
         manifest,
         dest: &options.dest,
@@ -937,7 +1361,8 @@ impl App {
         if page == Page::Installing {
             self.progress.start(Stage::Unpacking, 40_000_000_000);
             self.progress.advance((share as f64 * 40e9) as u64);
-            self.progress.set_detail("Content/Paks/pakchunk0-WindowsNoEditor.pak");
+            self.progress
+                .set_detail("Content/Paks/pakchunk0-WindowsNoEditor.pak");
         }
         if page == Page::Failed {
             self.error = "Game.002.kryo is damaged. Download that file again.".into();

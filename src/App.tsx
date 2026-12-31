@@ -3,8 +3,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Maximize2, Minus, X } from '@/ui/pixel-icons'
 import { CornerMark } from '@/ui/ascii/KryoMark'
-import { api, type Inspection, type Job, type LogEntry, type Machine, type Report, type Saved, type Status } from '@/lib/api'
+import { api, type CalibrationProfile, type Inspection, type Job, type LogEntry, type Machine, type Report, type Saved, type Status, type PendingFreeze } from '@/lib/api'
 import { Start } from '@/pages/Start'
+import { Benchmark } from '@/pages/Benchmark'
 import { Prepare } from '@/pages/Prepare'
 import { Freezing } from '@/pages/Freezing'
 import { Result } from '@/pages/Result'
@@ -15,6 +16,7 @@ type View =
   | { page: 'prepare'; folder: string; inspection: Inspection }
   | { page: 'freezing'; job: Job; kryotoSize: string | null }
   | { page: 'result'; report: Report; title: string; kryotoSize: string | null }
+  | { page: 'benchmark' }
 
 const IDLE: Status = {
   running: true, stage: 'scanning', done: 0, total: 0, packed: 0, original: 0, repeated: 0,
@@ -26,22 +28,40 @@ export function App() {
   const [hovers, setHovers] = useState(0)
   const [view, setView] = useState<View>({ page: 'start' })
   const [machine, setMachine] = useState<Machine | null>(null)
+  const [calibrationProfile, setCalibrationProfile] = useState<CalibrationProfile | null>(null)
+  const [calibrating, setCalibrating] = useState(true)
+  const [calibrationError, setCalibrationError] = useState<string | null>(null)
   const [saved, setSaved] = useState<Saved>({})
+  const [pendingFreeze, setPendingFreeze] = useState<PendingFreeze | null>(null)
   const [status, setStatus] = useState<Status>(IDLE)
   const [hovering, setHovering] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const page = useRef(view.page)
+  const calibrationStarted = useRef(false)
   page.current = view.page
 
   useEffect(() => {
     void api.machine().then(setMachine)
     void api.loadState().then(setSaved)
-    void api.interrupted().then((note) => {
-      if (note) {
-        setError(`Permafrost was closed while it was freezing ${note}. Freeze the same folder again to pick up from the finished blocks. If it closed by itself, choose less memory next time.`)
+    if (!calibrationStarted.current) {
+      calibrationStarted.current = true
+      setCalibrating(true)
+      void api.ensureCalibration()
+        .then((profile) => {
+          setCalibrationProfile(profile)
+          setCalibrationError(null)
+        })
+        .catch((reason) => setCalibrationError(String(reason)))
+        .finally(() => setCalibrating(false))
+    }
+    void api.pendingFreeze().then(async (pending) => {
+      setPendingFreeze(pending)
+      const note = await api.interrupted()
+      if (!pending && note) {
+        setError(`Permafrost was closed while it was freezing ${note}. The unfinished job could not be restored, so choose the same folder to prepare a new run.`)
       }
-    })
+    }).catch((reason) => setError(`Could not check for an unfinished freeze: ${String(reason)}`))
   }, [])
 
   const save = useCallback((next: Saved) => {
@@ -63,13 +83,13 @@ export function App() {
 
   useEffect(() => {
     const stop = getCurrentWebview().onDragDropEvent((event) => {
-      if (page.current !== 'start') return
+      if (page.current !== 'start' || calibrating) return
       if (event.payload.type === 'enter' || event.payload.type === 'over') setHovering(true)
       else setHovering(false)
       if (event.payload.type === 'drop' && event.payload.paths[0]) void open(event.payload.paths[0])
     })
     return () => void stop.then((f) => f())
-  }, [open])
+  }, [open, calibrating])
 
   // While freezing, ask the native side how it is going.
   const freezing = view.page === 'freezing' ? view : null
@@ -98,14 +118,16 @@ export function App() {
           outDir: freezing.job.outDir,
           level: freezing.job.level,
           memoryGb: freezing.job.memoryGb,
+          threads: freezing.job.threads,
           log: [entry, ...(saved.log ?? [])].slice(0, 100),
         })
+        setPendingFreeze(null)
         setView({ page: 'result', report: now.report, title: freezing.job.title, kryotoSize: freezing.kryotoSize })
       } else if (now.error) {
         setError(now.error)
         setView({ page: 'start' })
       } else if (now.cancelled) {
-        setError('Stopped. Freeze the same folder again to pick up from the finished blocks.')
+        setError('Freeze stopped. Your completed blocks and settings are saved; continue from the card below whenever you are ready.')
         setView({ page: 'start' })
       }
     }
@@ -119,7 +141,8 @@ export function App() {
   const startFreeze = async (job: Job, kryotoSize: string | null) => {
     try {
       setStatus(IDLE)
-      await api.start(job)
+      await api.start(job, kryotoSize)
+      setPendingFreeze({ job, kryotoSize })
       setView({ page: 'freezing', job, kryotoSize })
     } catch (e) {
       setError(String(e))
@@ -145,11 +168,47 @@ export function App() {
 
       {view.page === 'start' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Start log={saved.log ?? []} hovering={hovering} busy={busy} error={error} onPick={(folder) => void open(folder)} />
+          <Start
+            log={saved.log ?? []}
+            hovering={hovering}
+            busy={busy}
+            error={error}
+            calibrating={calibrating}
+            calibrationError={calibrationError}
+            onPick={(folder) => void open(folder)}
+            onBenchmark={() => setView({ page: 'benchmark' })}
+            pendingFreeze={pendingFreeze}
+            onResume={(pending) => {
+              setError(null)
+              void startFreeze(pending.job, pending.kryotoSize)
+            }}
+            onDiscard={() => {
+              void api.discardPendingFreeze().then(() => {
+                setPendingFreeze(null)
+                setError(null)
+              }).catch((reason) => setError(String(reason)))
+            }}
+          />
+        </div>
+      ) : null}
+      {view.page === 'benchmark' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Benchmark
+            profile={calibrationProfile}
+            onBack={() => setView({ page: 'start' })}
+            onComplete={(profile) => {
+              setCalibrationProfile(profile)
+              setCalibrationError(null)
+            }}
+          />
         </div>
       ) : null}
       {view.page === 'prepare' && machine ? (
-        <Prepare folder={view.folder} inspection={view.inspection} machine={machine} saved={saved} onBack={() => setView({ page: 'start' })} onFreeze={(job, kryotoSize) => void startFreeze(job, kryotoSize)} />
+        <Prepare folder={view.folder} inspection={view.inspection} machine={machine} saved={{
+          ...saved,
+          memoryGb: saved.memoryGb ?? (calibrationProfile ? Math.max(2, Math.floor(calibrationProfile.recommendedMemoryBytes / (1024 ** 3))) : undefined),
+          threads: saved.threads ?? calibrationProfile?.recommendedThreads,
+        }} onBack={() => setView({ page: 'start' })} onFreeze={(job, kryotoSize) => void startFreeze(job, kryotoSize)} />
       ) : null}
       {/* The page's two columns of panels, while this PC's memory and threads are being read. */}
       {view.page === 'prepare' && !machine ? (

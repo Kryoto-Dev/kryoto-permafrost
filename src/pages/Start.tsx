@@ -1,17 +1,23 @@
 import { useState } from 'react'
 import { Button, Caption, Label } from '@/ui'
-import { FolderOpen } from '@/ui/pixel-icons'
-import { api, duration, ratio, size, type LogEntry } from '@/lib/api'
+import { FolderOpen, Gauge } from '@/ui/pixel-icons'
+import { api, duration, ratio, size, type LogEntry, type PendingFreeze } from '@/lib/api'
 import { LEVELS } from '@/lib/levels'
 import { cn } from '@/lib/utils'
 import wordmark from '../../art/permafrost-wordmark.svg'
 
-export function Start({ log, hovering, busy, error, onPick }: {
+export function Start({ log, hovering, busy, error, calibrating, calibrationError, onPick, onBenchmark, pendingFreeze, onResume, onDiscard }: {
   log: LogEntry[]
   hovering: boolean
   busy: boolean
   error: string | null
+  calibrating: boolean
+  calibrationError: string | null
   onPick: (folder: string) => void
+  onBenchmark: () => void
+  pendingFreeze: PendingFreeze | null
+  onResume: (pending: PendingFreeze) => void
+  onDiscard: () => void
 }) {
   const [picking, setPicking] = useState(false)
   const browse = async () => {
@@ -24,6 +30,21 @@ export function Start({ log, hovering, busy, error, onPick }: {
 
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-8 px-8 py-10">
+      {pendingFreeze ? (
+        <section className="kryo-radius grid gap-3 border border-border bg-card p-5">
+          <div className="grid gap-1">
+            <Caption>Unfinished freeze</Caption>
+            <Label>{pendingFreeze.job.title}</Label>
+            <p className="text-xs text-muted-foreground">
+              Permafrost saved this job and its settings. Continue from completed blocks without going through preparation again.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => onResume(pendingFreeze)}>Continue freezing</Button>
+            <Button variant="outline" onClick={onDiscard}>Discard saved job</Button>
+          </div>
+        </section>
+      ) : null}
       <div
         className={cn(
           'kryo-radius grid place-items-center gap-6 border border-dashed px-8 py-14 text-center transition-colors',
@@ -34,10 +55,16 @@ export function Start({ log, hovering, busy, error, onPick }: {
         <p className="max-w-md text-sm text-muted-foreground">
           Drop a game folder here. It comes out as one small setup that thaws the game back, bit for bit.
         </p>
-        <Button variant="primary" size="lg" disabled={busy || picking} onClick={() => void browse()}>
+        <Button variant="primary" size="lg" disabled={busy || picking || calibrating} onClick={() => void browse()}>
           <FolderOpen className="size-4" aria-hidden="true" />
-          {busy ? 'Reading the folder' : 'Pick a folder'}
+          {busy ? 'Reading the folder' : calibrating ? 'Calibrating…' : 'Pick a folder'}
         </Button>
+        <Button variant="outline" size="lg" disabled={busy || calibrating} onClick={onBenchmark}>
+          <Gauge className="size-4" aria-hidden="true" />
+          Benchmark
+        </Button>
+        {calibrating ? <p role="status" className="text-xs text-muted-foreground">First-run calibration is testing CPU thread scaling and checking RAM. No game files are used.</p> : null}
+        {calibrationError ? <p role="alert" className="text-xs text-destructive">{calibrationError} Run Benchmark to try again.</p> : null}
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
       </div>
 

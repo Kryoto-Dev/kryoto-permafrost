@@ -28,11 +28,17 @@ pub fn read() -> Option<Memory> {
     extern "system" {
         fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
     }
-    let mut status = Status { length: std::mem::size_of::<Status>() as u32, ..Default::default() };
+    let mut status = Status {
+        length: std::mem::size_of::<Status>() as u32,
+        ..Default::default()
+    };
     // SAFETY: `Status` is MEMORYSTATUSEX, with its length filled in as the call requires.
     let ok = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
     // An allocation fails on the page file number, and the PC crawls on the other one.
-    ok.then(|| Memory { total: status.total_phys, free: status.avail_phys.min(status.avail_page_file) })
+    ok.then(|| Memory {
+        total: status.total_phys,
+        free: status.avail_phys.min(status.avail_page_file),
+    })
 }
 
 #[cfg(not(windows))]
@@ -44,10 +50,19 @@ pub fn read() -> Option<Memory> {
 #[cfg(any(not(windows), test))]
 fn from_meminfo(text: &str) -> Option<Memory> {
     let row = |name: &str| {
-        let line = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))?;
-        line.split_whitespace().next()?.parse::<u64>().ok()?.checked_mul(1024)
+        let line = text
+            .lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))?;
+        line.split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1024)
     };
-    Some(Memory { total: row("MemTotal")?, free: row("MemAvailable")? })
+    Some(Memory {
+        total: row("MemTotal")?,
+        free: row("MemAvailable")?,
+    })
 }
 
 /// The free memory now, for `Options::free_memory`. Unknown reads as plenty.
@@ -68,7 +83,13 @@ mod tests {
     #[test]
     fn linux_says_it_in_kilobytes() {
         let text = "MemTotal:       16314420 kB\nMemFree:          812340 kB\nMemAvailable:    9311044 kB\n";
-        assert_eq!(from_meminfo(text), Some(Memory { total: 16_314_420 << 10, free: 9_311_044 << 10 }));
+        assert_eq!(
+            from_meminfo(text),
+            Some(Memory {
+                total: 16_314_420 << 10,
+                free: 9_311_044 << 10
+            })
+        );
         assert_eq!(from_meminfo("MemTotal: 1 kB\n"), None);
     }
 }

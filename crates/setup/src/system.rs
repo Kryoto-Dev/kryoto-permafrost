@@ -65,14 +65,30 @@ pub fn default_dest(title: &str, needed: u64) -> PathBuf {
 }
 
 pub fn safe_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = clean.trim_end_matches('.').to_string();
-    if clean.is_empty() { "Game".into() } else { clean }
+    if clean.is_empty() {
+        "Game".into()
+    } else {
+        clean
+    }
 }
 
 pub fn memory() -> (u64, u64) {
-    let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
     // SAFETY: `status` is sized as the call requires.
     if unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok() {
         (status.ullTotalPhys, status.ullAvailPhys)
@@ -85,9 +101,12 @@ pub fn pick_folder(owner: HWND, start: &Path) -> Option<PathBuf> {
     // SAFETY: COM objects are released on drop; strings live across their calls.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
-        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+        dialog
+            .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .ok()?;
         let _ = dialog.SetTitle(&HSTRING::from("Install to"));
         let mut existing = start.to_path_buf();
         while !existing.is_dir() && existing.pop() {}
@@ -156,8 +175,14 @@ pub struct Finish<'a> {
 
 /// Length of the program itself, without anything appended to it.
 fn image_length(data: &[u8]) -> Result<usize> {
-    let read32 = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
-    let read16 = |at: usize| data.get(at..at + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap()) as usize);
+    let read32 = |at: usize| {
+        data.get(at..at + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+    };
+    let read16 = |at: usize| {
+        data.get(at..at + 2)
+            .map(|b| u16::from_le_bytes(b.try_into().unwrap()) as usize)
+    };
     let pe = read32(0x3c).context("reading the setup")?;
     let sections = read16(pe + 6).context("reading the setup")?;
     let optional = read16(pe + 20).context("reading the setup")?;
@@ -201,7 +226,15 @@ fn set_string(key: HKEY, name: &str, value: &str) {
 }
 
 fn set_number(key: HKEY, name: &str, value: u32) {
-    let _ = unsafe { RegSetValueExW(key, &HSTRING::from(name), None, REG_DWORD, Some(&value.to_le_bytes())) };
+    let _ = unsafe {
+        RegSetValueExW(
+            key,
+            &HSTRING::from(name),
+            None,
+            REG_DWORD,
+            Some(&value.to_le_bytes()),
+        )
+    };
 }
 
 fn uninstall_key(id: &str) -> String {
@@ -243,15 +276,37 @@ pub fn finish_install(job: Finish) -> Result<()> {
     let path = HSTRING::from(uninstall_key(&key));
     // SAFETY: `handle` receives the key and is closed below.
     let made = unsafe {
-        RegCreateKeyExW(HKEY_CURRENT_USER, &path, None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut handle, None)
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &path,
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut handle,
+            None,
+        )
     };
     if made.is_ok() {
         let size_kb = job.manifest.stats.original / 1024;
         set_string(handle, "DisplayName", &game.title);
         set_string(handle, "DisplayVersion", &game.version);
-        set_string(handle, "Publisher", if game.repacker.is_empty() { "Kryoto" } else { &game.repacker });
+        set_string(
+            handle,
+            "Publisher",
+            if game.repacker.is_empty() {
+                "Kryoto"
+            } else {
+                &game.repacker
+            },
+        );
         set_string(handle, "InstallLocation", &job.dest.to_string_lossy());
-        set_string(handle, "UninstallString", &format!("\"{}\"", uninstaller.display()));
+        set_string(
+            handle,
+            "UninstallString",
+            &format!("\"{}\"", uninstaller.display()),
+        );
         set_string(handle, "DisplayIcon", &target.to_string_lossy());
         set_number(handle, "EstimatedSize", size_kb.min(u32::MAX as u64) as u32);
         set_number(handle, "NoModify", 1);
@@ -282,8 +337,17 @@ pub fn remove_install(dir: &Path, info: &InstallInfo, mut step: impl FnMut(f32))
         .files
         .iter()
         .filter_map(|f| kryo::thaw::safe_join(dir, f).ok())
-        .flat_map(|p| p.ancestors().skip(1).map(Path::to_path_buf).collect::<Vec<_>>())
-        .chain(info.empty_dirs.iter().filter_map(|d| kryo::thaw::safe_join(dir, d).ok()))
+        .flat_map(|p| {
+            p.ancestors()
+                .skip(1)
+                .map(Path::to_path_buf)
+                .collect::<Vec<_>>()
+        })
+        .chain(
+            info.empty_dirs
+                .iter()
+                .filter_map(|d| kryo::thaw::safe_join(dir, d).ok()),
+        )
         .filter(|p| p.starts_with(dir) && p != dir)
         .collect();
     parents.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
@@ -305,14 +369,18 @@ pub fn hand_off_cleanup(dir: &Path) -> Result<()> {
     let me = std::env::current_exe()?;
     let copy = std::env::temp_dir().join(format!("kryoto-cleanup-{}.exe", std::process::id()));
     std::fs::copy(&me, &copy)?;
-    std::process::Command::new(&copy).arg("--cleanup").arg(dir).spawn()?;
+    std::process::Command::new(&copy)
+        .arg("--cleanup")
+        .arg(dir)
+        .spawn()?;
     Ok(())
 }
 
 pub fn cleanup(dir: &Path) {
     // The uninstaller stays open until the player closes it, which may take a while.
     for _ in 0..7200 {
-        let gone = std::fs::remove_file(dir.join(UNINSTALLER)).is_ok() || !dir.join(UNINSTALLER).exists();
+        let gone =
+            std::fs::remove_file(dir.join(UNINSTALLER)).is_ok() || !dir.join(UNINSTALLER).exists();
         if gone {
             break;
         }
@@ -338,7 +406,8 @@ pub fn run_elevated(args: &str, wait: bool) -> Result<u32> {
         ..Default::default()
     };
     // SAFETY: every pointer in `info` outlives the call.
-    unsafe { ShellExecuteExW(&mut info) }.context("Windows refused to run the setup as administrator")?;
+    unsafe { ShellExecuteExW(&mut info) }
+        .context("Windows refused to run the setup as administrator")?;
     if !wait || info.hProcess.is_invalid() {
         return Ok(0);
     }
@@ -361,7 +430,9 @@ pub fn run_redists(manifest: &Manifest, dest: &Path) {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     }
     for redist in &manifest.redists {
-        let Ok(path) = kryo::thaw::safe_join(dest, &redist.path) else { continue };
+        let Ok(path) = kryo::thaw::safe_join(dest, &redist.path) else {
+            continue;
+        };
         if path.exists() {
             let _ = std::process::Command::new(&path)
                 .raw_arg_compat(&redist.args)
@@ -416,7 +487,14 @@ pub fn open_site(url: &str) {
         let url = HSTRING::from(url);
         // SAFETY: strings outlive the call.
         unsafe {
-            ShellExecuteW(None, &HSTRING::from("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+            ShellExecuteW(
+                None,
+                &HSTRING::from("open"),
+                &url,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
         }
     }
 }

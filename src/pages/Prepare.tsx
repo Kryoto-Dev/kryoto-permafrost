@@ -70,7 +70,7 @@ export function Prepare({ folder, inspection, machine, saved, onBack, onFreeze }
     args: '',
     level: saved.level ?? 'deepFreeze',
     memoryGb: Math.min(saved.memoryGb ?? Math.max(2, Math.floor(machine.memoryGb / 2)), machine.freezeGb),
-    threads: machine.threads,
+    threads: Math.min(saved.threads ?? machine.threads, machine.threads),
     splitMb: null,
     embed: 'auto',
     exclude: [],
@@ -168,7 +168,7 @@ export function Prepare({ folder, inspection, machine, saved, onBack, onFreeze }
   }
 
   const memories = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter((g) => g < machine.freezeGb).concat(machine.freezeGb)
-  const threads = [1, 2, 4, 6, 8, 12, 16, 24, 32].filter((t) => t < machine.threads).concat(machine.threads)
+  const threads = [...new Set([1, 2, 4, 6, 8, 12, 16, 24, 32, machine.threads, job.threads].filter((t) => t <= machine.threads))].sort((a, b) => a - b)
   const ready = job.title.trim() !== '' && job.outDir.trim() !== ''
 
   return (

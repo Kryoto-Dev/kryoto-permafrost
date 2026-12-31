@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AsciiBar, Button, Caption, Dropdown, Label, Spark, Stat } from '@/ui'
+import { AsciiBar, Button, Caption, Dropdown, Spark, Stat } from '@/ui'
 import { Check as CheckIcon } from '@/ui/pixel-icons'
 import { duration, ratio, size, type Status, type Then } from '@/lib/api'
 import { Blocks } from '@/ui/Blocks'
@@ -15,7 +15,6 @@ const STAGES = [
 
 export function Freezing({ status, title, test, canHibernate }: { status: Status; title: string; test: boolean; canHibernate: boolean }) {
   const [then, setThen] = useState<Then>(status.then)
-  const [asking, setAsking] = useState(false)
   const speeds = useRef<number[]>([])
   const last = useRef({ done: 0, at: Date.now(), stage: '' })
   const [speed, setSpeed] = useState(0)
@@ -128,21 +127,9 @@ export function Freezing({ status, title, test, canHibernate }: { status: Status
         </div>
 
         <div className="grid gap-2">
-          {asking ? (
-            <>
-              <Label className=" text-foreground">Stop here?</Label>
-              <p className="text-xs text-muted-foreground">Finished blocks are kept. Freeze the same folder again and it picks up from them.</p>
-              <div className="grid grid-cols-2 gap-2">
-                <Button onClick={() => setAsking(false)}>Keep going</Button>
-                <Button variant="danger" onClick={() => void api.stop()}>Stop</Button>
-              </div>
-            </>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <Button onClick={() => void api.pause(!status.paused)}>{status.paused ? 'Resume' : 'Pause'}</Button>
-              <Button onClick={() => setAsking(true)}>Stop</Button>
-            </div>
-          )}
+          <Button onClick={() => void api.pause(!status.paused)}>
+            {status.paused ? 'Resume' : 'Pause'}
+          </Button>
         </div>
       </div>
     </div>

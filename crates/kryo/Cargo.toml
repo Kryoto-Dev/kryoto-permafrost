@@ -21,6 +21,7 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 ppmd-rust = "1"
 preflate-rs = "0.7"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 zstd = { version = "0.13", default-features = false, features = ["arrays", "zstdmt"] }
 
 fastcdc = { version = "3", optional = true }

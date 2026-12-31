@@ -21,11 +21,21 @@ fn rand(a: f32, b: f32) -> f32 {
 pub fn mark(c: &mut Canvas, x: f32, y: f32, width: f32, fill: impl Fn(f32) -> Color) {
     let unit = ((width * c.scale / MARK_SIZE as f32).round() as i32).max(1);
     let half = MARK_SIZE * unit / 2;
-    let (left, top) = ((x * c.scale).round() as i32 - half, (y * c.scale).round() as i32 - half);
+    let (left, top) = (
+        (x * c.scale).round() as i32 - half,
+        (y * c.scale).round() as i32 - half,
+    );
     for &(mx, my, mw) in MARK {
         for row in 0..unit {
             let py = top + my * unit + row;
-            c.fill_px(left + mx * unit, py, mw * unit, 1, fill(py as f32 / c.scale), 1.0);
+            c.fill_px(
+                left + mx * unit,
+                py,
+                mw * unit,
+                1,
+                fill(py as f32 / c.scale),
+                1.0,
+            );
         }
     }
 }
@@ -67,7 +77,10 @@ impl Frozen {
         let mut cells = Vec::with_capacity(cols * rows);
         for row in 0..rows {
             for col in 0..cols {
-                let (u, v) = ((col as f32 + 0.5) / cols as f32, (row as f32 + 0.5) / rows as f32);
+                let (u, v) = (
+                    (col as f32 + 0.5) / cols as f32,
+                    (row as f32 + 0.5) / rows as f32,
+                );
                 cells.push(match image {
                     Some(image) => sample(image, u, v, w / h),
                     None => empty_cell(u, v),
@@ -80,11 +93,19 @@ impl Frozen {
 
 fn sample(image: &Image, u: f32, v: f32, aspect: f32) -> (Color, f32) {
     let (iw, ih) = (image.width as f32, image.height as f32);
-    let (cw, ch) = if iw / ih > aspect { (ih * aspect, ih) } else { (iw, iw / aspect) };
+    let (cw, ch) = if iw / ih > aspect {
+        (ih * aspect, ih)
+    } else {
+        (iw, iw / aspect)
+    };
     let x = (((iw - cw) / 2.0 + u * cw) as u32).min(image.width - 1);
     let y = (((ih - ch) / 2.0 + v * ch) as u32).min(image.height - 1);
     let i = ((y * image.width + x) * 4) as usize;
-    let (r, g, b) = (image.rgba[i] as u32, image.rgba[i + 1] as u32, image.rgba[i + 2] as u32);
+    let (r, g, b) = (
+        image.rgba[i] as u32,
+        image.rgba[i + 1] as u32,
+        image.rgba[i + 2] as u32,
+    );
     let luma = (r as f32 * 0.3 + g as f32 * 0.59 + b as f32 * 0.11) / 255.0;
     (r << 16 | g << 8 | b, luma)
 }
@@ -105,7 +126,18 @@ fn shade_for(luma: f32) -> Shade {
 }
 
 /// `thaw` runs from 0, all cells, to 1, all cover.
-pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: f32, w: f32, h: f32, thaw: f32, time: f32, accent: Color) {
+pub fn panel(
+    c: &mut Canvas,
+    frozen: &Frozen,
+    image: Option<&Image>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    thaw: f32,
+    time: f32,
+    accent: Color,
+) {
     c.clip(x, y, w, h);
     c.rect(x, y, w, h, 0x0b0b0b, 1.0);
     if let Some(image) = image {
@@ -139,7 +171,13 @@ pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: 
             if depth < 2.5 {
                 // At the line the cells churn, the way the site's text scrambles and settles.
                 let churn = rand(cf + (time * 9.0).floor(), rf);
-                let shade = [Shade::Top, Shade::Bottom, Shade::Light, Shade::Medium, Shade::Dot][(churn * 5.0) as usize % 5];
+                let shade = [
+                    Shade::Top,
+                    Shade::Bottom,
+                    Shade::Light,
+                    Shade::Medium,
+                    Shade::Dot,
+                ][(churn * 5.0) as usize % 5];
                 cell(c, px, py, shade, mix(base, accent, 0.6), 1.0);
                 continue;
             }
@@ -149,7 +187,13 @@ pub fn panel(c: &mut Canvas, frozen: &Frozen, image: Option<&Image>, x: f32, y: 
     if image.is_none() {
         // The logo: tinted while frozen, plain ink once the cells have left it.
         let melt_y = y + line * CELL_H;
-        mark(c, x + w / 2.0, y + h / 2.0, w * 0.5, |row| if row > melt_y { INK } else { mix(INK, accent, 0.65) });
+        mark(c, x + w / 2.0, y + h / 2.0, w * 0.5, |row| {
+            if row > melt_y {
+                INK
+            } else {
+                mix(INK, accent, 0.65)
+            }
+        });
     }
     c.unclip();
 }

@@ -38,7 +38,8 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn new() -> Self {
-        let load = |bytes: &[u8]| Font::from_bytes(bytes, FontSettings::default()).expect("built-in font");
+        let load =
+            |bytes: &[u8]| Font::from_bytes(bytes, FontSettings::default()).expect("built-in font");
         Fonts {
             regular: load(include_bytes!("../fonts/geist-mono-regular.ttf")),
             bold: load(include_bytes!("../fonts/geist-mono-bold.ttf")),
@@ -59,7 +60,11 @@ impl Fonts {
     fn glyph(&mut self, ch: char, px: f32, face: Face) -> &Glyph {
         let key = (ch, (px * 4.0) as u32, face);
         if !self.glyphs.contains_key(&key) {
-            let main = if face == Face::Bold { &self.bold } else { &self.regular };
+            let main = if face == Face::Bold {
+                &self.bold
+            } else {
+                &self.regular
+            };
             let (metrics, alpha) = if main.lookup_glyph_index(ch) != 0 || ch.is_ascii() {
                 main.rasterize(ch, px)
             } else {
@@ -175,9 +180,25 @@ impl Canvas {
     }
 
     /// Antialiased rounded rectangle. With `stroke`, draws only its outline.
-    pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color, alpha: f32, stroke: Option<f32>) {
+    pub fn rounded(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: Color,
+        alpha: f32,
+        stroke: Option<f32>,
+    ) {
         let s = self.scale;
-        let (x, y, w, h, r) = (x * s, y * s, w * s, h * s, (radius * s).min(w * s / 2.0).min(h * s / 2.0));
+        let (x, y, w, h, r) = (
+            x * s,
+            y * s,
+            w * s,
+            h * s,
+            (radius * s).min(w * s / 2.0).min(h * s / 2.0),
+        );
         let stroke = stroke.map(|v| v * s);
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         for py in (y.floor() as i32 - 1)..=((y + h).ceil() as i32) {
@@ -199,7 +220,10 @@ impl Canvas {
 
     pub fn text_width(&mut self, text: &str, size: f32, face: Face) -> f32 {
         let px = size * self.scale;
-        let total: f32 = text.chars().map(|c| self.fonts.glyph(c, px, face).advance).sum();
+        let total: f32 = text
+            .chars()
+            .map(|c| self.fonts.glyph(c, px, face).advance)
+            .sum();
         total / self.scale
     }
 
@@ -210,8 +234,21 @@ impl Canvas {
         let mut pen = x * self.scale;
         for ch in text.chars() {
             let glyph = self.fonts.glyph(ch, px, face);
-            let (gw, gh, left, top, advance) = (glyph.width, glyph.height, glyph.left, glyph.top, glyph.advance);
-            let alpha = std::mem::take(&mut self.fonts.glyphs.get_mut(&(ch, (px * 4.0) as u32, face)).unwrap().alpha);
+            let (gw, gh, left, top, advance) = (
+                glyph.width,
+                glyph.height,
+                glyph.left,
+                glyph.top,
+                glyph.advance,
+            );
+            let alpha = std::mem::take(
+                &mut self
+                    .fonts
+                    .glyphs
+                    .get_mut(&(ch, (px * 4.0) as u32, face))
+                    .unwrap()
+                    .alpha,
+            );
             let ox = pen.round() as i32 + left;
             let oy = baseline - top;
             for row in 0..gh {
@@ -222,7 +259,11 @@ impl Canvas {
                     }
                 }
             }
-            self.fonts.glyphs.get_mut(&(ch, (px * 4.0) as u32, face)).unwrap().alpha = alpha;
+            self.fonts
+                .glyphs
+                .get_mut(&(ch, (px * 4.0) as u32, face))
+                .unwrap()
+                .alpha = alpha;
             pen += advance;
         }
     }
@@ -237,9 +278,17 @@ impl Canvas {
         while keep > 1 {
             keep -= 1;
             let cut: String = if keep_end {
-                std::iter::once('.').chain(std::iter::once('.')).chain(chars[chars.len() - keep..].iter().copied()).collect()
+                std::iter::once('.')
+                    .chain(std::iter::once('.'))
+                    .chain(chars[chars.len() - keep..].iter().copied())
+                    .collect()
             } else {
-                chars[..keep].iter().copied().chain(std::iter::once('.')).chain(std::iter::once('.')).collect()
+                chars[..keep]
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once('.'))
+                    .chain(std::iter::once('.'))
+                    .collect()
             };
             if self.text_width(&cut, size, face) <= width {
                 return cut;
@@ -254,7 +303,11 @@ impl Canvas {
         for paragraph in text.lines() {
             let mut line = String::new();
             for word in paragraph.split_whitespace() {
-                let trial = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                let trial = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
                 if self.text_width(&trial, size, face) > width && !line.is_empty() {
                     lines.push(std::mem::take(&mut line));
                     line = word.to_string();
@@ -270,7 +323,12 @@ impl Canvas {
     /// Draws an RGBA image scaled to cover the box, centred. `dim` darkens it.
     pub fn cover(&mut self, image: &kryo::format::Image, x: f32, y: f32, w: f32, h: f32) {
         let s = self.scale;
-        let (px, py, pw, ph) = ((x * s) as i32, (y * s) as i32, (w * s) as i32, (h * s) as i32);
+        let (px, py, pw, ph) = (
+            (x * s) as i32,
+            (y * s) as i32,
+            (w * s) as i32,
+            (h * s) as i32,
+        );
         let (iw, ih) = (image.width as f32, image.height as f32);
         let zoom = (pw as f32 / iw).max(ph as f32 / ih);
         let (ox, oy) = ((iw - pw as f32 / zoom) / 2.0, (ih - ph as f32 / zoom) / 2.0);
@@ -279,7 +337,9 @@ impl Canvas {
             for col in 0..pw {
                 let sx = ((ox + col as f32 / zoom) as u32).min(image.width - 1);
                 let i = ((sy * image.width + sx) * 4) as usize;
-                let color = (image.rgba[i] as u32) << 16 | (image.rgba[i + 1] as u32) << 8 | image.rgba[i + 2] as u32;
+                let color = (image.rgba[i] as u32) << 16
+                    | (image.rgba[i + 1] as u32) << 8
+                    | image.rgba[i + 2] as u32;
                 self.blend(px + col, py + row, color, 1.0);
             }
         }

@@ -1,6 +1,24 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Level = 'frost' | 'deepFreeze' | 'absoluteZero'
+export type ThreadBenchmarkResult = {
+  threads: number
+  seconds: number
+  throughputMibS: number
+  verified: boolean
+}
+export type CalibrationProfile = {
+  schema: number
+  generatedBytes: number
+  generatedFiles: number
+  cpuLogicalThreads: number
+  totalMemoryBytes: number
+  availableMemoryBytes: number
+  recommendedThreads: number
+  recommendedMemoryBytes: number
+  gpuAccelerationSupported: boolean
+  results: ThreadBenchmarkResult[]
+}
 export type Embed = 'auto' | 'always' | 'never'
 
 export type ComponentRule = { id: string; name: string; note: string; selected: boolean; patterns: string[]; size: number }
@@ -22,6 +40,8 @@ export type Inspection = {
 }
 
 export type Estimate = { original: number; estimated: number; classes: ClassStats[] }
+
+export type PendingFreeze = { job: Job; kryotoSize: string | null }
 
 export type Job = {
   source: string
@@ -113,6 +133,7 @@ export type Saved = {
   outDir?: string
   level?: Level
   memoryGb?: number
+  threads?: number
   log?: LogEntry[]
 }
 
@@ -121,15 +142,18 @@ export const api = {
   pickFile: (title: string, kinds: string[]) => invoke<string | null>('pick_file', { title, kinds }),
   inspect: (path: string) => invoke<Inspection>('inspect', { path }),
   estimate: (path: string, exclude: string[], level: Level) => invoke<Estimate>('estimate', { path, exclude, level }),
-  start: (job: Job) => invoke<void>('start_freeze', { job }),
+  start: (job: Job, kryotoSize: string | null) => invoke<void>('start_freeze', { job, kryotoSize }),
+  pendingFreeze: () => invoke<PendingFreeze | null>('pending_freeze'),
+  discardPendingFreeze: () => invoke<void>('discard_pending_freeze'),
   status: () => invoke<Status>('freeze_status'),
   pause: (paused: boolean) => invoke<void>('freeze_pause', { paused }),
-  stop: () => invoke<void>('freeze_stop'),
   then: (then: Then) => invoke<void>('freeze_then', { then }),
   leaving: () => invoke<Leaving | null>('leaving'),
   keepOn: () => invoke<void>('keep_on'),
   interrupted: () => invoke<string | null>('interrupted'),
   machine: () => invoke<Machine>('machine'),
+  ensureCalibration: () => invoke<CalibrationProfile>('ensure_calibration'),
+  benchmark: () => invoke<CalibrationProfile>('run_benchmark'),
   loadState: () => invoke<Saved>('load_state'),
   saveState: (state: Saved) => invoke<void>('save_state', { state }),
   preview: (path: string) => invoke<string>('preview_image', { path }),

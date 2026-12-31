@@ -79,7 +79,11 @@ fn decode_jpeg(lepton: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Turns `stored` bytes of items back into the original bytes, passing them to `out` in order.
-pub fn unwrap(r: &mut impl Read, stored: u64, out: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
+pub fn unwrap(
+    r: &mut impl Read,
+    stored: u64,
+    out: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
     let mut r = CountingReader { inner: r, count: 0 };
     while r.count < stored {
         let mut tag = [0u8];
@@ -188,7 +192,11 @@ mod wrap {
         let mut out = vec![0u8; 1 << 15];
         let take = data.len().min(4096);
         let flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
-            | if take < data.len() { inflate_flags::TINFL_FLAG_HAS_MORE_INPUT } else { 0 };
+            | if take < data.len() {
+                inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
+            } else {
+                0
+            };
         let (status, _, written) = decompress(&mut state, &data[..take], &mut out, 0, flags);
         match status {
             TINFLStatus::Done => written >= MIN_STREAM / 2,
@@ -215,7 +223,11 @@ mod wrap {
                 return None;
             }
             let plain = processor.detach_plain_text();
-            Some((result.compressed_size, result.corrections, plain.text().to_vec()))
+            Some((
+                result.compressed_size,
+                result.corrections,
+                plain.text().to_vec(),
+            ))
         }));
         let Ok(Some((compressed, corrections, plain))) = attempt else {
             return Ok(None);
@@ -229,7 +241,11 @@ mod wrap {
         if corrections.len() > compressed / 5 + 128 {
             return Err(compressed);
         }
-        Ok(Some(Opened { compressed, corrections, plain }))
+        Ok(Some(Opened {
+            compressed,
+            corrections,
+            plain,
+        }))
     }
 
     fn zlib_header(a: u8, b: u8) -> bool {
@@ -257,7 +273,10 @@ mod wrap {
     }
 
     fn zip_body(data: &[u8]) -> Option<usize> {
-        if data.len() < 30 || &data[..4] != b"PK\x03\x04" || u16::from_le_bytes([data[8], data[9]]) != 8 {
+        if data.len() < 30
+            || &data[..4] != b"PK\x03\x04"
+            || u16::from_le_bytes([data[8], data[9]]) != 8
+        {
             return None;
         }
         let name = u16::from_le_bytes([data[26], data[27]]) as usize;
@@ -316,7 +335,13 @@ mod wrap {
     }
 
     /// Writes the PNG item if the image can be rebuilt exactly. Returns the end of the image data.
-    fn wrap_png(data: &[u8], out: &mut Vec<u8>, raw_from: &mut usize, at: usize, stats: &mut WrapStats) -> Option<usize> {
+    fn wrap_png(
+        data: &[u8],
+        out: &mut Vec<u8>,
+        raw_from: &mut usize,
+        at: usize,
+        stats: &mut WrapStats,
+    ) -> Option<usize> {
         let png = png_data(&data[at..])?;
         if !zlib_like(&png.stream) {
             return None;
@@ -348,7 +373,9 @@ mod wrap {
     }
 
     fn zlib_like(stream: &[u8]) -> bool {
-        stream.len() > 2 && stream[0] & 0x0f == 8 && (stream[0] as u32 * 256 + stream[1] as u32).is_multiple_of(31)
+        stream.len() > 2
+            && stream[0] & 0x0f == 8
+            && (stream[0] as u32 * 256 + stream[1] as u32).is_multiple_of(31)
     }
 
     /// Finds and opens every stream in `data`. The result is a wrapped run.
